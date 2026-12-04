@@ -30,6 +30,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev
 
+      # bencodex-rs pulls its `spec` submodule over SSH; CI has no SSH key.
+      - name: Rewrite GitHub SSH URLs to HTTPS
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

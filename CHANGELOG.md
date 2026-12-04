@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Offline `--prune` swaps `states_gc` into `states` with rollback protection.
 - Explicit `--epoch-limit` is respected in partition mode.
 - `bencodex-rs` git dependency resolves on fresh clones.
+- CI and local builds fetch the `bencodex-rs` `spec` submodule over HTTPS
+  instead of SSH (`url.insteadOf` rewrite).
 
 ## [2.0.0] - 2026-07-10
 

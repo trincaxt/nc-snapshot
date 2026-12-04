@@ -97,6 +97,12 @@ git submodule update --init --recursive
 
 ### Build
 
+> `bencodex-rs` declares its `spec` submodule over SSH. Without a GitHub SSH key, rewrite it to HTTPS once:
+
+```bash
+git config --global url."https://github.com/".insteadOf "git@github.com:"
+```
+
 ```bash
 cargo build --release
 ```
