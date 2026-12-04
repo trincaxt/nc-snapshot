@@ -3,7 +3,7 @@ use std::path::Path;
 
 fn main() {
     let checkpoint = Path::new("/home/vrunnx/snapshots/.nc-snapshot-live-checkpoint");
-    
+
     match chain_reader::read_state_root_from_checkpoint(checkpoint, 0) {
         Ok(tip) => {
             println!("✅ Rust Chain Reader FUNCIONOU!");

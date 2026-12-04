@@ -125,36 +125,36 @@ pub struct BridgeResult {
 pub struct BlockMetadata {
     /// Block index
     pub index: i64,
-    
+
     /// Timestamp ISO 8601
     pub timestamp: String,
-    
+
     /// State root hash (hex)
     pub state_root_hash: String,
-    
+
     /// Previous block hash (hex)
     pub previous_hash: String,
-    
+
     /// Transaction root hash (hex) — opcional, omitido se None (C# TryGetValue)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tx_hash: Option<String>,
-    
+
     /// Application Protocol Version
     #[serde(rename = "APV")]
     pub apv: String,
-    
+
     /// Current block epoch
     #[serde(rename = "BlockEpoch")]
     pub block_epoch: i32,
-    
+
     /// Current tx epoch
     #[serde(rename = "TxEpoch")]
     pub tx_epoch: i32,
-    
+
     /// Previous block epoch
     #[serde(rename = "PreviousBlockEpoch")]
     pub previous_block_epoch: i32,
-    
+
     /// Previous tx epoch
     #[serde(rename = "PreviousTxEpoch")]
     pub previous_tx_epoch: i32,

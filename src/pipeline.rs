@@ -6,11 +6,11 @@
 //!   3. Prune: copia só nós vivos pra um novo DB
 //!   4. Validate: abre o DB podado pra ver se é válido
 
+use crate::io_util::hex_to_hash32;
+use crate::{chain_reader, exporter, gc_index, pruner};
 use anyhow::Context;
 use std::path::Path;
 use std::time::Instant;
-use crate::io_util::hex_to_hash32;
-use crate::{chain_reader, exporter, gc_index, pruner};
 
 /// Executa o GC Pipeline completo.
 pub fn run_gc_pipeline(
@@ -95,8 +95,7 @@ pub fn run_gc_pipeline(
         eprintln!("🔍 Phase 4: Validating pruned states/ 🦀...");
     }
 
-    chain_reader::validate_states(dest_states)
-        .context("Failed to validate pruned states/")?;
+    chain_reader::validate_states(dest_states).context("Failed to validate pruned states/")?;
     let phase4_elapsed = phase4_start.elapsed().as_secs_f64();
 
     if !json {
@@ -124,10 +123,7 @@ pub fn run_gc_pipeline(
         eprintln!("  📊 Phase 4 (Validate): {:.1} min", phase4_elapsed / 60.0);
         eprintln!(
             "  💾 Nodes: {} → {} ({} deleted, {:.1}% removed)",
-            total_nodes,
-            result.nodes_copied,
-            result.nodes_deleted,
-            pct_removed
+            total_nodes, result.nodes_copied, result.nodes_deleted, pct_removed
         );
     }
 
@@ -165,8 +161,7 @@ pub fn run_scan_gc_pipeline(
         eprintln!("🔍 Phase 4: Validating pruned states/ 🦀...");
     }
 
-    chain_reader::validate_states(dest_states)
-        .context("Failed to validate pruned states/")?;
+    chain_reader::validate_states(dest_states).context("Failed to validate pruned states/")?;
     let phase4_elapsed = phase4_start.elapsed().as_secs_f64();
 
     if !json {
@@ -190,10 +185,7 @@ pub fn run_scan_gc_pipeline(
         eprintln!("  ⏱️ Total time:           {:.1} min", total_elapsed / 60.0);
         eprintln!(
             "  💾 Nodes: {} → {} ({} deleted, {:.1}% removed)",
-            stats.total,
-            stats.live,
-            stats.deleted,
-            pct_removed
+            stats.total, stats.live, stats.deleted, pct_removed
         );
     }
 

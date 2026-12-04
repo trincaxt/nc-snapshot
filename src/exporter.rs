@@ -9,9 +9,9 @@
 //! - Escrita direta no BufWriter sem buffer intermediário (zero alloc extra)
 //! - BufWriter 128MB para batching de escrita
 
-use anyhow::{Context, Result};
 use crate::gc_index::{index_path_for, IndexWriter};
-use rocksdb::{DB, Options, ReadOptions};
+use anyhow::{Context, Result};
+use rocksdb::{Options, ReadOptions, DB};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -47,11 +47,11 @@ pub fn export_states(states_path: &Path, output_file: &Path) -> Result<ExportRes
     opts.set_block_based_table_factory(&block_opts);
 
     let db = DB::open_for_read_only(&opts, states_path, false)
-    .with_context(|| format!("Failed to open states/ at: {}", states_path.display()))?;
+        .with_context(|| format!("Failed to open states/ at: {}", states_path.display()))?;
 
     // ── Criar arquivo de saída com buffer de 128MB ──────────────────
     let file = File::create(output_file)
-    .with_context(|| format!("Failed to create export file: {}", output_file.display()))?;
+        .with_context(|| format!("Failed to create export file: {}", output_file.display()))?;
     let mut writer = BufWriter::with_capacity(128 * 1024 * 1024, file);
 
     // Índice hash→offset gravado junto (states_export.idx). O RocksDB entrega em ordem de chave;
@@ -70,8 +70,8 @@ pub fn export_states(states_path: &Path, output_file: &Path) -> Result<ExportRes
     // (a C API rocksdb_readoptions_set_use_direct_reads não foi envolvida).
     let mut read_opts = ReadOptions::default();
     read_opts.set_readahead_size(32 * 1024 * 1024); // 32MB prefetch
-    read_opts.set_verify_checksums(false);          // C# --gc-validate revalida depois
-    read_opts.fill_cache(false);                     // One-pass: não poluir block cache
+    read_opts.set_verify_checksums(false); // C# --gc-validate revalida depois
+    read_opts.fill_cache(false); // One-pass: não poluir block cache
 
     let mut iter = db.raw_iterator_opt(read_opts);
     iter.seek_to_first();
@@ -85,24 +85,24 @@ pub fn export_states(states_path: &Path, output_file: &Path) -> Result<ExportRes
             offset += 36 + value.len() as u64; // key32 + len4 + value
 
             // ── ESCREVER DIRETO NO BUFWRITER (ZERO ALLOC EXTRA) ──
-            writer.write_all(key)
-            .with_context(|| format!("Failed to write entry {}", count))?;
+            writer
+                .write_all(key)
+                .with_context(|| format!("Failed to write entry {}", count))?;
             writer.write_all(&(value.len() as u32).to_le_bytes())?;
             writer.write_all(value)?;
             count += 1;
 
             // Log a cada ~1M entries com bitwise AND (mais rápido que módulo)
             // Só lê o relógio a cada 1M entries (evita clock_gettime por iteração)
-            if count & 0xFFFFF == 0 {
-                if last_log.elapsed().as_secs() >= 5 {
-                    let elapsed = start.elapsed().as_secs_f64();
-                    let rate = count as f64 / elapsed;
-                    eprintln!("   Exported {}M entries ({:.1}K/s)...",
-                              count / 1_000_000,
-                              rate / 1000.0
-                    );
-                    last_log = Instant::now();
-                }
+            if count & 0xFFFFF == 0 && last_log.elapsed().as_secs() >= 5 {
+                let elapsed = start.elapsed().as_secs_f64();
+                let rate = count as f64 / elapsed;
+                eprintln!(
+                    "   Exported {}M entries ({:.1}K/s)...",
+                    count / 1_000_000,
+                    rate / 1000.0
+                );
+                last_log = Instant::now();
             }
         }
 
@@ -110,20 +110,28 @@ pub fn export_states(states_path: &Path, output_file: &Path) -> Result<ExportRes
     }
 
     // Verificar se o iterador encontrou algum erro (checksum, I/O, etc.)
-    iter.status().map_err(anyhow::Error::msg)
-    .context("Iterator failed mid-scan")?;
+    iter.status()
+        .map_err(anyhow::Error::msg)
+        .context("Iterator failed mid-scan")?;
 
     writer.flush()?;
     let indexed = index.finish()?;
-    anyhow::ensure!(indexed == count, "índice com {} entradas, export com {}", indexed, count);
+    anyhow::ensure!(
+        indexed == count,
+        "índice com {} entradas, export com {}",
+        indexed,
+        count
+    );
 
     let elapsed = start.elapsed().as_secs_f64();
     let file_size = std::fs::metadata(output_file)
-    .map(|m| m.len() as f64 / 1_000_000_000.0)
-    .unwrap_or(0.0);
+        .map(|m| m.len() as f64 / 1_000_000_000.0)
+        .unwrap_or(0.0);
 
-    eprintln!("   ✅ Export complete: {:.0} entries, {:.1} GB in {:.1}s",
-              count, file_size, elapsed);
+    eprintln!(
+        "   ✅ Export complete: {:.0} entries, {:.1} GB in {:.1}s",
+        count, file_size, elapsed
+    );
 
     Ok(ExportResult {
         total_entries: count,

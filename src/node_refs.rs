@@ -15,16 +15,14 @@
 //! Esse formato é a minha leitura do Libplanet. Quem confere é a contagem de `Unknown` e a
 //! comparação com a busca de bytes no DB real (ver `RefStats` em `gc_scan`).
 
-use anyhow::Context;
 use crate::io_util::HASH_LEN;
+use anyhow::Context;
 
 /// Hash de uma subárvore/trie vazia no Libplanet: `SHA256(b"n")`.
 /// Árvores vazias não possuem nós gravados no RocksDB (Root é virtualmente null).
 pub const EMPTY_ROOT_HASH: [u8; HASH_LEN] = [
-    0x1b, 0x16, 0xb1, 0xdf, 0x53, 0x8b, 0xa1, 0x2d,
-    0xc3, 0xf9, 0x7e, 0xdb, 0xb8, 0x5c, 0xaa, 0x70,
-    0x50, 0xd4, 0x6c, 0x14, 0x81, 0x34, 0x29, 0x0f,
-    0xeb, 0xa8, 0x0f, 0x82, 0x36, 0xc8, 0x3d, 0xb9,
+    0x1b, 0x16, 0xb1, 0xdf, 0x53, 0x8b, 0xa1, 0x2d, 0xc3, 0xf9, 0x7e, 0xdb, 0xb8, 0x5c, 0xaa, 0x70,
+    0x50, 0xd4, 0x6c, 0x14, 0x81, 0x34, 0x29, 0x0f, 0xeb, 0xa8, 0x0f, 0x82, 0x36, 0xc8, 0x3d, 0xb9,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,7 +221,10 @@ pub fn verify_state_trie_completeness(
 
     // Checa a raiz
     if db.get_pinned(root_hash)?.is_none() {
-        anyhow::bail!("Nó raiz do estado não encontrado no banco: {:02x?}", root_hash);
+        anyhow::bail!(
+            "Nó raiz do estado não encontrado no banco: {:02x?}",
+            root_hash
+        );
     }
 
     visited.insert(*root_hash);
@@ -236,7 +237,7 @@ pub fn verify_state_trie_completeness(
         }
 
         let val_pinned = db
-            .get_pinned(&node_hash)?
+            .get_pinned(node_hash)?
             .ok_or_else(|| anyhow::anyhow!("Nó ausente no banco de estados: {:02x?}", node_hash))?;
 
         children_buf.clear();
@@ -257,7 +258,7 @@ pub fn verify_state_trie_completeness(
 
             if visited.insert(child) {
                 // Confirma que o filho referenciado existe no RocksDB
-                if db.get_pinned(&child)?.is_none() {
+                if db.get_pinned(child)?.is_none() {
                     anyhow::bail!(
                         "Inconsistência no Merkle Trie: filho {:02x?} referenciado pelo nó {:02x?} (profundidade {}) NÃO existe no banco!",
                         child,
@@ -304,17 +305,24 @@ pub fn verify_state_trie_at_path(
     // Caso contrário, abre read-only (checkpoints/estados GC não têm WAL ativo).
     let has_wal = std::fs::read_dir(states_path)
         .ok()
-        .map(|dir| dir.flatten().any(|e| {
-            e.path().extension().and_then(|x| x.to_str()) == Some("log")
-        }))
+        .map(|dir| {
+            dir.flatten()
+                .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("log"))
+        })
         .unwrap_or(false);
 
     if has_wal {
         // Secondary mode: lê SST + replay WAL para ver dados do nó em execução
         let temp_dir = tempfile::tempdir()
             .context("Falha ao criar diretório temporário para secondary mode")?;
-        let db = rocksdb::DB::open_as_secondary(&opts, states_path, temp_dir.path())
-            .with_context(|| format!("Falha ao abrir states em modo secondary: {}", states_path.display()))?;
+        let db = rocksdb::DB::open_as_secondary(&opts, states_path, temp_dir.path()).with_context(
+            || {
+                format!(
+                    "Falha ao abrir states em modo secondary: {}",
+                    states_path.display()
+                )
+            },
+        )?;
         db.try_catch_up_with_primary()
             .context("Falha ao sincronizar com primary (WAL catch-up)")?;
         verify_state_trie_completeness(&db, root_hash)
@@ -380,7 +388,10 @@ pub(crate) mod tests {
 
     #[test]
     fn full_node_refs_come_from_children_and_value_slot() {
-        let rec = full_node(&[(0, bin(&hh(1))), (7, bin(&hh(2))), (15, bin(&hh(3)))], Some(bin(&hh(4))));
+        let rec = full_node(
+            &[(0, bin(&hh(1))), (7, bin(&hh(2))), (15, bin(&hh(3)))],
+            Some(bin(&hh(4))),
+        );
         let mut out = Vec::new();
         assert_eq!(structural_refs(&rec, &mut out), NodeShape::Full);
         assert_eq!(out, vec![hh(1), hh(2), hh(3), hh(4)]);
@@ -407,7 +418,10 @@ pub(crate) mod tests {
         assert!(out.is_empty());
         let mut heur = Vec::new();
         extract_child_hashes(&rec, &mut heur);
-        assert!(!heur.is_empty(), "a busca de bytes acharia uma 'referência' falsa na folha");
+        assert!(
+            !heur.is_empty(),
+            "a busca de bytes acharia uma 'referência' falsa na folha"
+        );
     }
 
     #[test]
@@ -416,7 +430,11 @@ pub(crate) mod tests {
         let rec = value_node(bin(&hh(7)));
         let mut out = Vec::new();
         assert_eq!(structural_refs(&rec, &mut out), NodeShape::Value);
-        assert_eq!(out, vec![hh(7)], "o hash de 32 bytes do ValueNode é referência de sub-trie");
+        assert_eq!(
+            out,
+            vec![hh(7)],
+            "o hash de 32 bytes do ValueNode é referência de sub-trie"
+        );
     }
 
     #[test]
@@ -438,7 +456,10 @@ pub(crate) mod tests {
 
         let mut heur = Vec::new();
         extract_child_hashes(&rec, &mut heur);
-        assert!(!heur.contains(&hh(6)), "a busca de bytes deveria ter perdido a referência real");
+        assert!(
+            !heur.contains(&hh(6)),
+            "a busca de bytes deveria ter perdido a referência real"
+        );
 
         let mut out = Vec::new();
         structural_refs(&rec, &mut out);
@@ -448,15 +469,20 @@ pub(crate) mod tests {
     #[test]
     fn unknown_shapes_leave_out_untouched() {
         for rec in [
-            b"d1:t1:ne".to_vec(),                 // dicionário
-            b"n".to_vec(),                        // nulo
+            b"d1:t1:ne".to_vec(),                           // dicionário
+            b"n".to_vec(),                                  // nulo
             list(&[bin(&hh(1)), bin(&hh(2)), bin(&hh(3))]), // 3 itens
             [list(&[bin(&hh(1))]), b"x".to_vec()].concat(), // sobra depois da lista
-            b"l3:abc".to_vec(),                   // lista sem fechar
+            b"l3:abc".to_vec(),                             // lista sem fechar
             Vec::new(),
         ] {
             let mut out = vec![hh(0)];
-            assert_eq!(structural_refs(&rec, &mut out), NodeShape::Unknown, "{:?}", rec);
+            assert_eq!(
+                structural_refs(&rec, &mut out),
+                NodeShape::Unknown,
+                "{:?}",
+                rec
+            );
             assert_eq!(out, vec![hh(0)]);
         }
     }
@@ -464,27 +490,36 @@ pub(crate) mod tests {
     #[test]
     fn deep_nesting_is_rejected_not_a_stack_overflow() {
         let mut rec = vec![b'l'];
-        rec.extend(std::iter::repeat(b'l').take(100_000));
-        rec.extend(std::iter::repeat(b'e').take(100_001));
+        rec.extend(std::iter::repeat_n(b'l', 100_000));
+        rec.extend(std::iter::repeat_n(b'e', 100_001));
         let mut out = Vec::new();
         assert_eq!(structural_refs(&rec, &mut out), NodeShape::Unknown);
     }
 
     #[test]
     fn random_garbage_and_mutations_never_panic() {
-        let mut s: u64 = 0xC0FFEE_1234_5678;
+        let mut s: u64 = 0x00C0_FFEE_1234_5678;
         let mut rnd = move || {
             s ^= s << 13;
             s ^= s >> 7;
             s ^= s << 17;
             s
         };
-        let base = full_node(&[(0, bin(&hh(1))), (3, value_node(text("zz")))], Some(bin(&hh(2))));
+        let base = full_node(
+            &[(0, bin(&hh(1))), (3, value_node(text("zz")))],
+            Some(bin(&hh(2))),
+        );
         for _ in 0..200_000 {
             let len = (rnd() % 90) as usize;
             let alphabet = b"lde:niutf0123456789";
             let mut buf: Vec<u8> = (0..len)
-                .map(|_| if rnd() % 3 == 0 { rnd() as u8 } else { alphabet[(rnd() % alphabet.len() as u64) as usize] })
+                .map(|_| {
+                    if rnd() % 3 == 0 {
+                        rnd() as u8
+                    } else {
+                        alphabet[(rnd() % alphabet.len() as u64) as usize]
+                    }
+                })
                 .collect();
             let mut out = Vec::new();
             let _ = structural_refs(&buf, &mut out);
@@ -519,21 +554,23 @@ pub(crate) mod tests {
         let root_val = full_node(&[(0, bin(&leaf1_hash)), (5, bin(&short_hash))], None);
 
         // Escreve todos os nós
-        db.put(&leaf1_hash, &leaf1_val).unwrap();
-        db.put(&leaf2_hash, &leaf2_val).unwrap();
-        db.put(&short_hash, &short_val).unwrap();
-        db.put(&root_hash, &root_val).unwrap();
+        db.put(leaf1_hash, &leaf1_val).unwrap();
+        db.put(leaf2_hash, &leaf2_val).unwrap();
+        db.put(short_hash, &short_val).unwrap();
+        db.put(root_hash, &root_val).unwrap();
 
         // 1. Árvore completa deve passar com sucesso
-        let stats = verify_state_trie_completeness(&db, &root_hash).expect("deveria validar com sucesso");
+        let stats =
+            verify_state_trie_completeness(&db, &root_hash).expect("deveria validar com sucesso");
         assert_eq!(stats.nodes_visited, 4);
         assert_eq!(stats.full_nodes, 1);
         assert_eq!(stats.short_nodes, 1);
         assert_eq!(stats.value_nodes, 2);
 
         // 2. Se removermos uma folha (leaf2), a verificação tem que falhar e apontar o nó faltante!
-        db.delete(&leaf2_hash).unwrap();
-        let err = verify_state_trie_completeness(&db, &root_hash).err().expect("deveria falhar com nó ausente");
+        db.delete(leaf2_hash).unwrap();
+        let err = verify_state_trie_completeness(&db, &root_hash)
+            .expect_err("deveria falhar com nó ausente");
         assert!(err.to_string().contains("NÃO existe no banco"), "{err}");
     }
 }

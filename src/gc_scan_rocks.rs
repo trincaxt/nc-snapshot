@@ -48,7 +48,9 @@ impl EntrySource for RocksSource {
             f(key, value)?;
             iter.next();
         }
-        iter.status().map_err(anyhow::Error::msg).context("Iterator failed mid-scan")?;
+        iter.status()
+            .map_err(anyhow::Error::msg)
+            .context("Iterator failed mid-scan")?;
         Ok(())
     }
 }
@@ -109,7 +111,9 @@ impl EntrySink for RocksSink {
         for (k, v) in batch.iter() {
             wb.put(k, v);
         }
-        self.db.write_opt(wb, &self.wopts).context("Falha ao gravar lote no states_gc")?;
+        self.db
+            .write_opt(wb, &self.wopts)
+            .context("Falha ao gravar lote no states_gc")?;
         Ok(())
     }
 

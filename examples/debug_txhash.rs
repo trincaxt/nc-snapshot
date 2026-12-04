@@ -13,19 +13,18 @@
 //!   4. Verifica especificamente se a chave 0x78 (TxHash) existe
 //!   5. Se existe, valida se tem 32 bytes
 
-use bencodex::{BencodexValue, decode_borrowed, BencodexKey};
-use rocksdb::{DB, Options};
+use bencodex::{decode_borrowed, BencodexKey, BencodexValue};
+use rocksdb::{Options, DB};
 use std::env;
 use std::path::Path;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
 
-    let block_index: i64 = args.get(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(19018450);
+    let block_index: i64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(19018450);
 
-    let checkpoint = args.get(2)
+    let checkpoint = args
+        .get(2)
         .map(Path::new)
         .unwrap_or_else(|| Path::new("/home/vrunnx/snapshots/.nc-snapshot-live-checkpoint"));
 
@@ -47,24 +46,39 @@ fn main() {
         return;
     }
     if !block_index_path.exists() {
-        eprintln!("❌ block/blockindex não encontrado em {}", block_index_path.display());
+        eprintln!(
+            "❌ block/blockindex não encontrado em {}",
+            block_index_path.display()
+        );
         return;
     }
 
     let chain_db = match DB::open_for_read_only(&opts, &chain_path, false) {
         Ok(db) => db,
-        Err(e) => { eprintln!("❌ Erro abrindo chain/: {}", e); return; }
+        Err(e) => {
+            eprintln!("❌ Erro abrindo chain/: {}", e);
+            return;
+        }
     };
     let block_index_db = match DB::open_for_read_only(&opts, &block_index_path, false) {
         Ok(db) => db,
-        Err(e) => { eprintln!("❌ Erro abrindo block/blockindex: {}", e); return; }
+        Err(e) => {
+            eprintln!("❌ Erro abrindo block/blockindex: {}", e);
+            return;
+        }
     };
 
     // ── Encontrar chain ID ────────────────────────────────────
-    let chain_id = match chain_db.get(&[b'C']) {
+    let chain_id = match chain_db.get(b"C") {
         Ok(Some(id)) if id.len() == 16 => id,
-        Ok(v) => { eprintln!("❌ Chain ID não encontrado ou inválido: {:?}", v); return; }
-        Err(e) => { eprintln!("❌ Erro lendo chain ID: {}", e); return; }
+        Ok(v) => {
+            eprintln!("❌ Chain ID não encontrado ou inválido: {:?}", v);
+            return;
+        }
+        Err(e) => {
+            eprintln!("❌ Erro lendo chain ID: {}", e);
+            return;
+        }
     };
     println!("  Chain ID: {}", hex::encode(&chain_id));
     println!();
@@ -76,9 +90,18 @@ fn main() {
 
     let block_hash = match chain_db.get(&idx_key) {
         Ok(Some(hash)) if hash.len() == 32 => hash,
-        Ok(None) => { eprintln!("❌ Bloco #{} não encontrado no chain DB", block_index); return; }
-        Ok(Some(v)) => { eprintln!("❌ Block hash com tamanho inesperado: {}b", v.len()); return; }
-        Err(e) => { eprintln!("❌ Erro lendo block hash: {}", e); return; }
+        Ok(None) => {
+            eprintln!("❌ Bloco #{} não encontrado no chain DB", block_index);
+            return;
+        }
+        Ok(Some(v)) => {
+            eprintln!("❌ Block hash com tamanho inesperado: {}b", v.len());
+            return;
+        }
+        Err(e) => {
+            eprintln!("❌ Erro lendo block hash: {}", e);
+            return;
+        }
     };
     println!("  Block hash: {}", hex::encode(&block_hash));
     println!();
@@ -89,8 +112,14 @@ fn main() {
 
     let epoch_name = match block_index_db.get(&bkey) {
         Ok(Some(val)) => String::from_utf8(val.to_vec()).unwrap_or_else(|_| hex::encode(&val)),
-        Ok(None) => { eprintln!("❌ Bloco não encontrado no blockindex DB"); return; }
-        Err(e) => { eprintln!("❌ Erro lendo blockindex: {}", e); return; }
+        Ok(None) => {
+            eprintln!("❌ Bloco não encontrado no blockindex DB");
+            return;
+        }
+        Err(e) => {
+            eprintln!("❌ Erro lendo blockindex: {}", e);
+            return;
+        }
     };
     println!("  Epoch DB: {}", epoch_name);
     println!();
@@ -103,13 +132,22 @@ fn main() {
     }
     let epoch_db = match DB::open_for_read_only(&opts, &epoch_path, false) {
         Ok(db) => db,
-        Err(e) => { eprintln!("❌ Erro abrindo epoch DB: {}", e); return; }
+        Err(e) => {
+            eprintln!("❌ Erro abrindo epoch DB: {}", e);
+            return;
+        }
     };
 
     let digest_bytes = match epoch_db.get(&bkey) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => { eprintln!("❌ BlockDigest não encontrado no epoch DB"); return; }
-        Err(e) => { eprintln!("❌ Erro lendo BlockDigest: {}", e); return; }
+        Ok(None) => {
+            eprintln!("❌ BlockDigest não encontrado no epoch DB");
+            return;
+        }
+        Err(e) => {
+            eprintln!("❌ Erro lendo BlockDigest: {}", e);
+            return;
+        }
     };
     println!("  BlockDigest raw: {} bytes", digest_bytes.len());
     println!();
@@ -117,12 +155,18 @@ fn main() {
     // ── Decodificar Bencodex ──────────────────────────────────
     let value = match decode_borrowed(&digest_bytes) {
         Ok(v) => v,
-        Err(e) => { eprintln!("❌ Erro decodificando Bencodex: {:?}", e); return; }
+        Err(e) => {
+            eprintln!("❌ Erro decodificando Bencodex: {:?}", e);
+            return;
+        }
     };
 
     let digest_dict = match &value {
         BencodexValue::Dictionary(d) => d,
-        _ => { eprintln!("❌ BlockDigest não é um dicionário"); return; }
+        _ => {
+            eprintln!("❌ BlockDigest não é um dicionário");
+            return;
+        }
     };
 
     // ══════════════════════════════════════════════════════════
@@ -143,7 +187,7 @@ fn main() {
         let val_desc = match v {
             BencodexValue::Dictionary(d) => {
                 if let BencodexKey::Binary(ref b) = k {
-                    if b.as_ref() == &[0x48] {
+                    if b.as_ref() == [0x48] {
                         header_dict = Some(d);
                     }
                 }
@@ -155,7 +199,11 @@ fn main() {
                 if bytes.len() <= 32 {
                     format!("Binary: {}", hex::encode(bytes))
                 } else {
-                    format!("Binary: {}... ({}b)", hex::encode(&bytes[..16]), bytes.len())
+                    format!(
+                        "Binary: {}... ({}b)",
+                        hex::encode(&bytes[..16]),
+                        bytes.len()
+                    )
                 }
             }
             BencodexValue::Text(s) => format!("\"{}\"", s),
@@ -176,7 +224,10 @@ fn main() {
             let hk = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x48]));
             match digest_dict.get(&hk) {
                 Some(BencodexValue::Dictionary(d)) => d,
-                _ => { eprintln!("❌ Header (0x48) não encontrado no BlockDigest"); return; }
+                _ => {
+                    eprintln!("❌ Header (0x48) não encontrado no BlockDigest");
+                    return;
+                }
             }
         }
     };
@@ -236,7 +287,10 @@ fn main() {
                 if key_bytes == Some(&[0x78]) {
                     tx_hash_valid_len = bytes.len() == 32;
                     if bytes.len() != 32 {
-                        println!("    ⚠️  TxHash TEM TAMANHO INESPERADO: {}b (esperado 32)!", bytes.len());
+                        println!(
+                            "    ⚠️  TxHash TEM TAMANHO INESPERADO: {}b (esperado 32)!",
+                            bytes.len()
+                        );
                     }
                 }
             }
@@ -256,7 +310,7 @@ fn main() {
                     tx_count = l.len();
                 }
                 println!("  {}: {} = List ({} items)", key_label, field_name, l.len());
-                if tx_list && l.len() > 0 {
+                if tx_list && !l.is_empty() {
                     for (i, item) in l.iter().enumerate().take(3) {
                         if let BencodexValue::Binary(b) = item {
                             println!(
@@ -272,7 +326,12 @@ fn main() {
                 }
             }
             BencodexValue::Dictionary(d) => {
-                println!("  {}: {} = Dictionary ({} keys)", key_label, field_name, d.len());
+                println!(
+                    "  {}: {} = Dictionary ({} keys)",
+                    key_label,
+                    field_name,
+                    d.len()
+                );
             }
             BencodexValue::Null => {
                 println!("  {}: {} = null", key_label, field_name);
@@ -310,9 +369,14 @@ fn main() {
         println!("  ✅ CONCLUSÃO: TxHash ESTÁ no header.");
         println!("     O problema NÃO é o bloco — o bug está em outro lugar.");
     } else if found_tx_hashes_list && tx_count > 0 {
-        println!("  ⚠️  CONCLUSÃO: TxHash NÃO está no header, mas o bloco TEM {} transações!", tx_count);
+        println!(
+            "  ⚠️  CONCLUSÃO: TxHash NÃO está no header, mas o bloco TEM {} transações!",
+            tx_count
+        );
         println!("     ISSO É ESTRANHO. Pode ser um bug na serialização do bloco.");
-        println!("     Ou a chave 0x78 pode estar em outro lugar (ex: dentro de um sub-dicionário).");
+        println!(
+            "     Ou a chave 0x78 pode estar em outro lugar (ex: dentro de um sub-dicionário)."
+        );
     } else {
         println!("  ℹ️  CONCLUSÃO: TxHash NÃO está no header.");
         println!("     O bloco não tem transações — é normal o TxHash estar ausente.");
@@ -323,7 +387,11 @@ fn main() {
     // ── Raw bytes (primeiros 40) ─────────────────────────────
     println!();
     println!("╔═══ RAW BYTES (primeiros 40) ════════════════════╗");
-    let dump: Vec<String> = digest_bytes.iter().take(40).map(|b| format!("{:02x}", b)).collect();
+    let dump: Vec<String> = digest_bytes
+        .iter()
+        .take(40)
+        .map(|b| format!("{:02x}", b))
+        .collect();
     println!("  {}", dump.join(" "));
     if digest_bytes.len() > 40 {
         println!("  ... ({} bytes total)", digest_bytes.len());

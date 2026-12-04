@@ -1,44 +1,41 @@
 //! Checkpoint creation using RocksDB Secondary Mode - 100% Rust native.
 //!
 //! This replaces the C# CheckpointBridge by using the RocksDB Rust API directly.
-//! 
+//!
 //! ## How It Works
-//! 
+//!
 //! 1. **Open as Secondary**: Opens the source DB as a secondary instance (read-only)
 //! 2. **Catch Up**: Syncs with primary's WAL and memtable
 //! 3. **Create Checkpoint**: Creates a consistent checkpoint with all data
-//! 
+//!
 //! This ensures the checkpoint includes data from the memtable that hasn't been
 //! flushed to SST files yet, avoiding off-by-one errors in tip lookups.
 
 use anyhow::{Context, Result};
-use rocksdb::{DB, Options, checkpoint::Checkpoint};
+use rocksdb::{checkpoint::Checkpoint, Options, DB};
 use std::path::Path;
 use std::time::Instant;
 
 /// Creates a consistent checkpoint of a RocksDB using secondary mode.
-/// 
+///
 /// This is equivalent to the C# CheckpointBridge's CheckpointSingleRocksDb(),
 /// but implemented in pure Rust using the rocksdb crate.
-/// 
+///
 /// # Algorithm
-/// 
+///
 /// 1. Open source DB as secondary (allows reading while primary is running)
 /// 2. Call try_catch_up_with_primary() to sync memtable/WAL data
 /// 3. Create checkpoint from the synced secondary
 /// 4. Validate checkpoint can be opened
 /// 5. Clean up temporary files
-/// 
+///
 /// # Why This Works
-/// 
+///
 /// Hard-links copy SST files but lose memtable data. Secondary mode + catch_up
 /// captures memtable data, ensuring tip lookups work correctly.
-pub fn create_checkpoint_secondary(
-    source_db: &Path,
-    checkpoint_path: &Path,
-) -> Result<()> {
+pub fn create_checkpoint_secondary(source_db: &Path, checkpoint_path: &Path) -> Result<()> {
     let start = Instant::now();
-    
+
     if !source_db.exists() {
         anyhow::bail!("Source DB not found: {}", source_db.display());
     }
@@ -49,14 +46,17 @@ pub fn create_checkpoint_secondary(
     }
 
     // Temporary directory for secondary instance
-    let temp_secondary = checkpoint_path.parent()
+    let temp_secondary = checkpoint_path
+        .parent()
         .unwrap_or_else(|| Path::new("/tmp"))
-        .join(format!(".secondary-{}-{}", 
-                     std::process::id(),
-                     std::time::SystemTime::now()
-                         .duration_since(std::time::UNIX_EPOCH)
-                         .unwrap()
-                         .as_secs()));
+        .join(format!(
+            ".secondary-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        ));
 
     std::fs::create_dir_all(&temp_secondary)?;
 
@@ -95,14 +95,20 @@ pub fn create_checkpoint_secondary(
         // STEP 3: Create checkpoint from synced secondary
         // ═══════════════════════════════════════════════════════════════
         let checkpoint = Checkpoint::new(&db)?;
-        
+
         // Remove destination if exists
         if checkpoint_path.exists() {
             std::fs::remove_dir_all(checkpoint_path)?;
         }
 
-        checkpoint.create_checkpoint(checkpoint_path)
-            .with_context(|| format!("Failed to create checkpoint at {}", checkpoint_path.display()))?;
+        checkpoint
+            .create_checkpoint(checkpoint_path)
+            .with_context(|| {
+                format!(
+                    "Failed to create checkpoint at {}",
+                    checkpoint_path.display()
+                )
+            })?;
 
         // Drop da secondary instance antes de manipular o checkpoint
         drop(checkpoint);
@@ -119,7 +125,10 @@ pub fn create_checkpoint_secondary(
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name_str = name.to_string_lossy();
-                if name_str.ends_with(".log") && name_str != "LOG" && !name_str.starts_with("LOG.old") {
+                if name_str.ends_with(".log")
+                    && name_str != "LOG"
+                    && !name_str.starts_with("LOG.old")
+                {
                     let dst_file = checkpoint_path.join(&name);
                     let _ = std::fs::copy(entry.path(), &dst_file);
                 }
@@ -155,13 +164,16 @@ pub fn create_checkpoint_secondary(
 
     result?;
 
-    eprintln!("    ✓ checkpoint created in {:.1}s", start.elapsed().as_secs_f64());
-    
+    eprintln!(
+        "    ✓ checkpoint created in {:.1}s",
+        start.elapsed().as_secs_f64()
+    );
+
     Ok(())
 }
 
 /// Lightweight validation: just tests if the checkpoint can be opened.
-/// 
+///
 /// Uses the same options as exporter.rs for states/ compatibility,
 /// including BlockBasedOptions with format_version(5) which is required
 /// by Libplanet's RocksDB format.
@@ -176,14 +188,18 @@ fn validate_checkpoint_light(path: &Path) -> Result<()> {
     block_opts.set_format_version(5);
     opts.set_block_based_table_factory(&block_opts);
 
-    let _db = DB::open_for_read_only(&opts, path, false)
-        .with_context(|| format!("Checkpoint validation failed: cannot open {}", path.display()))?;
-    
+    let _db = DB::open_for_read_only(&opts, path, false).with_context(|| {
+        format!(
+            "Checkpoint validation failed: cannot open {}",
+            path.display()
+        )
+    })?;
+
     Ok(())
 }
 
 /// Creates checkpoints for all epoch subdirectories matching a pattern.
-/// 
+///
 /// Example: checkpoint_batch_epochs("block", source, dest, 20640)
 /// will checkpoint block/epoch20640, block/epoch20641, etc.
 pub fn checkpoint_batch_epochs(
@@ -193,19 +209,19 @@ pub fn checkpoint_batch_epochs(
     epoch_limit: u64,
 ) -> Result<Vec<String>> {
     let source_db_root = source_root.join(db_name);
-    
+
     if !source_db_root.exists() {
         return Ok(Vec::new());
     }
 
     // Find all epoch* directories
     let mut epoch_dirs = Vec::new();
-    
+
     for entry in std::fs::read_dir(&source_db_root)? {
         let entry = entry?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        
+
         if name_str.starts_with("epoch") && entry.path().is_dir() {
             // Parse epoch number
             if let Some(epoch_num_str) = name_str.strip_prefix("epoch") {
@@ -221,16 +237,20 @@ pub fn checkpoint_batch_epochs(
     // Sort by epoch number
     epoch_dirs.sort_by_key(|(num, _)| *num);
 
-    eprintln!("  📦 Processing {} epochs (>= {})...", epoch_dirs.len(), epoch_limit);
+    eprintln!(
+        "  📦 Processing {} epochs (>= {})...",
+        epoch_dirs.len(),
+        epoch_limit
+    );
 
     let mut checkpointed = Vec::new();
-    
+
     for (idx, (_epoch_num, epoch_name)) in epoch_dirs.iter().enumerate() {
         eprintln!("      [{}/{}] {}", idx + 1, epoch_dirs.len(), epoch_name);
-        
+
         let src = source_db_root.join(epoch_name);
         let dst = checkpoint_root.join(db_name).join(epoch_name);
-        
+
         create_checkpoint_secondary(&src, &dst)?;
         checkpointed.push(epoch_name.clone());
     }

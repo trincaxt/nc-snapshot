@@ -3,10 +3,10 @@
 //! Estratégia: Recebe live_keys do BFS, copia apenas keys vivas para o novo DB.
 //! Compatível com format_version 5 (Libplanet C#).
 
-use anyhow::Context;
-use rocksdb::{DB, Options, WriteBatch, BlockBasedOptions};
 use crate::gc_index::LiveSet;
+use anyhow::Context;
 use memmap2::Mmap;
+use rocksdb::{BlockBasedOptions, Options, WriteBatch, DB};
 use std::fs::File;
 use std::path::Path;
 use std::time::Instant;
@@ -22,16 +22,16 @@ fn read_record(data: &[u8], offset: usize) -> Option<([u8; HASH_LEN], &[u8], usi
     if offset + 36 > data.len() {
         return None;
     }
-    
+
     let key: [u8; HASH_LEN] = data[offset..offset + HASH_LEN].try_into().unwrap();
     let lo = offset + HASH_LEN;
     let vlen = u32::from_le_bytes([data[lo], data[lo + 1], data[lo + 2], data[lo + 3]]) as usize;
     let vo = lo + 4;
-    
+
     if vo + vlen > data.len() {
         return None;
     }
-    
+
     Some((key, &data[vo..vo + vlen], vo + vlen))
 }
 
@@ -46,10 +46,10 @@ pub struct PruneResult {
 fn open_dest(path: &Path) -> anyhow::Result<DB> {
     if path.exists() {
         std::fs::remove_dir_all(path)
-        .with_context(|| format!("Falha ao limpar states_gc/: {}", path.display()))?;
+            .with_context(|| format!("Falha ao limpar states_gc/: {}", path.display()))?;
     }
     std::fs::create_dir_all(path)
-    .with_context(|| format!("Falha ao criar states_gc/: {}", path.display()))?;
+        .with_context(|| format!("Falha ao criar states_gc/: {}", path.display()))?;
 
     let mut opts = Options::default();
     opts.create_if_missing(true);
@@ -60,7 +60,7 @@ fn open_dest(path: &Path) -> anyhow::Result<DB> {
 
     // ── FORMAT_VERSION 5 (CRÍTICO!) ──────────────────────────────
     let mut block_opts = BlockBasedOptions::default();
-    block_opts.set_format_version(5);  // ← MUDADO PARA 5!
+    block_opts.set_format_version(5); // ← MUDADO PARA 5!
     opts.set_block_based_table_factory(&block_opts);
 
     // Bulk write tuning
@@ -79,8 +79,7 @@ fn open_dest(path: &Path) -> anyhow::Result<DB> {
     // Desliga auto-compaction durante write, compacta no final
     opts.set_disable_auto_compactions(true);
 
-    DB::open(&opts, path)
-    .with_context(|| format!("Falha ao criar states_gc/: {}", path.display()))
+    DB::open(&opts, path).with_context(|| format!("Falha ao criar states_gc/: {}", path.display()))
 }
 
 /// Executa o PRUNE: copia apenas keys vivas para o novo DB
@@ -103,7 +102,11 @@ pub fn prune_states(
     let live = LiveSet::load(live_bits_file)?;
 
     if !json {
-        eprintln!("   ✅ Live bits loaded: {} vivos de {}", live.count_ones(), live.len());
+        eprintln!(
+            "   ✅ Live bits loaded: {} vivos de {}",
+            live.count_ones(),
+            live.len()
+        );
     }
 
     // ── Abrir export file (mmap) e dest DB ──────────────────────────
@@ -141,7 +144,7 @@ pub fn prune_states(
         total_scanned += 1;
 
         if live.get(ordinal) {
-            batch.put(&key, value);
+            batch.put(key, value);
             nodes_copied += 1;
         } else {
             nodes_deleted += 1;
@@ -180,7 +183,10 @@ pub fn prune_states(
     let compact_start = std::time::Instant::now();
     dest.compact_range::<&[u8], &[u8]>(None, None);
     if !json {
-        eprintln!("   ✅ Compaction complete: {:.1}s", compact_start.elapsed().as_secs_f64());
+        eprintln!(
+            "   ✅ Compaction complete: {:.1}s",
+            compact_start.elapsed().as_secs_f64()
+        );
     }
 
     let elapsed = start.elapsed().as_secs_f64();
@@ -188,17 +194,17 @@ pub fn prune_states(
     if !json {
         eprintln!(
             "✅ Prune complete: {} kept, {} deleted, {} scanned | {:.1}s ({:.1} min)",
-                  nodes_copied,
-                  nodes_deleted,
-                  total_scanned,
-                  elapsed,
-                  elapsed / 60.0
+            nodes_copied,
+            nodes_deleted,
+            total_scanned,
+            elapsed,
+            elapsed / 60.0
         );
     }
 
     Ok(PruneResult {
         nodes_copied,
-       nodes_deleted,
-       elapsed_secs: elapsed,
+        nodes_deleted,
+        elapsed_secs: elapsed,
     })
 }

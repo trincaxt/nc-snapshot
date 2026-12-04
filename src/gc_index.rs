@@ -137,7 +137,11 @@ impl Index {
             .with_context(|| format!("Falha ao abrir índice: {}", index_path.display()))?;
         let map = unsafe { Mmap::map(&f)? };
         if map.len() % ENTRY_LEN != 0 || map.is_empty() {
-            bail!("Índice inválido: {} bytes não é múltiplo de {}", map.len(), ENTRY_LEN);
+            bail!(
+                "Índice inválido: {} bytes não é múltiplo de {}",
+                map.len(),
+                ENTRY_LEN
+            );
         }
         let n = map.len() / ENTRY_LEN;
         if n > u32::MAX as usize {
@@ -145,7 +149,10 @@ impl Index {
         }
 
         // ~4 entradas por bucket em média, entre 2^1 e 2^24 buckets
-        let bits = ((n / 4).max(2) as f64).log2().ceil().clamp(1.0, MAX_BUCKET_BITS as f64) as u32;
+        let bits = ((n / 4).max(2) as f64)
+            .log2()
+            .ceil()
+            .clamp(1.0, MAX_BUCKET_BITS as f64) as u32;
         let mut starts = vec![0u32; (1usize << bits) + 1];
 
         let mut prev_key: Option<&[u8]> = None;
@@ -159,7 +166,10 @@ impl Index {
                     bail!("Índice fora de ordem na entrada {}", i);
                 }
             } else if off != 0 {
-                bail!("Primeiro registro do índice deveria estar no offset 0 (achei {})", off);
+                bail!(
+                    "Primeiro registro do índice deveria estar no offset 0 (achei {})",
+                    off
+                );
             }
             prev_key = Some(key);
             prev_off = off;
@@ -169,7 +179,12 @@ impl Index {
             starts[p + 1] += starts[p];
         }
 
-        let idx = Self { map, n, bits, starts };
+        let idx = Self {
+            map,
+            n,
+            bits,
+            starts,
+        };
 
         // O último registro tem que fechar exatamente o export.
         let last = n as u32 - 1;
@@ -187,6 +202,12 @@ impl Index {
     #[inline]
     pub fn len(&self) -> usize {
         self.n
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
     }
 
     #[inline]
@@ -239,6 +260,10 @@ impl LiveSet {
     pub fn len(&self) -> u64 {
         self.n
     }
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
+    }
     pub fn count_ones(&self) -> u64 {
         self.words.iter().map(|w| w.count_ones() as u64).sum()
     }
@@ -261,13 +286,19 @@ impl LiveSet {
             bail!("Bitset truncado");
         }
         let n = u64::from_le_bytes(bytes[..8].try_into().unwrap());
-        let nwords = ((n + 63) / 64) as usize;
+        let nwords = n.div_ceil(64) as usize;
         if bytes.len() != 8 + nwords * 8 {
-            bail!("Bitset com tamanho inconsistente (n={}, bytes={})", n, bytes.len());
+            bail!(
+                "Bitset com tamanho inconsistente (n={}, bytes={})",
+                n,
+                bytes.len()
+            );
         }
         let words = bytes[8..]
-            .chunks_exact(8)
-            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| u64::from_le_bytes(*c))
             .collect();
         Ok(Self { words, n })
     }
@@ -281,7 +312,7 @@ impl LiveSet {
 #[allow(dead_code)]
 pub fn bfs_indexed(export: &[u8], index: &Index, roots: &[[u8; HASH_LEN]]) -> Result<LiveSet> {
     let n = index.len();
-    let words: Vec<AtomicU64> = (0..(n + 63) / 64).map(|_| AtomicU64::new(0)).collect();
+    let words: Vec<AtomicU64> = (0..n.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
     // true se este chamador foi quem marcou o bit (primeira vez)
     let claim = |o: u32| -> bool {
         let m = 1u64 << (o & 63);
@@ -312,7 +343,11 @@ pub fn bfs_indexed(export: &[u8], index: &Index, roots: &[[u8; HASH_LEN]]) -> Re
                 for &o in chunk {
                     let off = index.offset(o) as usize;
                     let Some((key, value, _)) = read_record(export, off) else {
-                        bail!("Export truncado ou corrompido no offset {} (ordinal {})", off, o);
+                        bail!(
+                            "Export truncado ou corrompido no offset {} (ordinal {})",
+                            off,
+                            o
+                        );
                     };
                     if key[..] != *index.key(o) {
                         bail!("Índice não corresponde ao export no ordinal {}", o);
@@ -367,11 +402,20 @@ pub fn run_gc_filter_indexed(
 
     let t = std::time::Instant::now();
     let index = Index::open(index_path, data)?;
-    eprintln!("   Índice: {} entradas validadas em {:.1}s", index.len(), t.elapsed().as_secs_f64());
+    eprintln!(
+        "   Índice: {} entradas validadas em {:.1}s",
+        index.len(),
+        t.elapsed().as_secs_f64()
+    );
 
     let live = bfs_indexed(data, &index, &roots)?;
     live.save(live_bits_path)?;
-    eprintln!("✅ {} nós vivos de {} ({} bytes de bitset)", live.count_ones(), live.len(), live.words.len() * 8);
+    eprintln!(
+        "✅ {} nós vivos de {} ({} bytes de bitset)",
+        live.count_ones(),
+        live.len(),
+        live.words.len() * 8
+    );
     Ok(live)
 }
 
@@ -425,7 +469,11 @@ pub fn build_graph(map: &Mmap, index: &Index) -> Result<Graph> {
     build_graph_with_threads(map, index, threads)
 }
 
-pub fn build_graph_with_threads(map: &Mmap, index: &Index, threads: Option<usize>) -> Result<Graph> {
+pub fn build_graph_with_threads(
+    map: &Mmap,
+    index: &Index,
+    threads: Option<usize>,
+) -> Result<Graph> {
     let t = std::time::Instant::now();
     let export: &[u8] = &map[..];
     let n = index.len();
@@ -438,39 +486,47 @@ pub fn build_graph_with_threads(map: &Mmap, index: &Index, threads: Option<usize
     // collect() de rayon preserva a ordem dos ranges
     let work = || -> Result<Vec<(Vec<u32>, Vec<u32>)>> {
         ranges
-        .par_iter()
-        .map(|&(s, e)| -> Result<(Vec<u32>, Vec<u32>)> {
-            // Pede ao kernel a região inteira deste pedaço de uma vez (I/O grande e contíguo,
-            // bom para HD mecânico). É só uma dica: erro aqui é ignorado.
-            let lo = index.offset(s as u32) as usize;
-            let hi = if e < n { index.offset(e as u32) as usize } else { export.len() };
-            let _ = map.advise_range(Advice::WillNeed, lo, hi - lo);
-
-            let mut counts: Vec<u32> = Vec::with_capacity(e - s);
-            let mut edges: Vec<u32> = Vec::new();
-            let mut buf: Vec<[u8; HASH_LEN]> = Vec::with_capacity(32);
-            for o in s..e {
-                let o = o as u32;
-                let off = index.offset(o) as usize;
-                let Some((key, value, _)) = read_record(export, off) else {
-                    bail!("Export truncado ou corrompido no offset {} (ordinal {})", off, o);
+            .par_iter()
+            .map(|&(s, e)| -> Result<(Vec<u32>, Vec<u32>)> {
+                // Pede ao kernel a região inteira deste pedaço de uma vez (I/O grande e contíguo,
+                // bom para HD mecânico). É só uma dica: erro aqui é ignorado.
+                let lo = index.offset(s as u32) as usize;
+                let hi = if e < n {
+                    index.offset(e as u32) as usize
+                } else {
+                    export.len()
                 };
-                if key[..] != *index.key(o) {
-                    bail!("Índice não corresponde ao export no ordinal {}", o);
-                }
-                buf.clear();
-                crate::node_refs::extract_trie_refs(value, &mut buf);
-                let before = edges.len();
-                for c in &buf {
-                    if let Some(co) = index.lookup(c) {
-                        edges.push(co);
+                let _ = map.advise_range(Advice::WillNeed, lo, hi - lo);
+
+                let mut counts: Vec<u32> = Vec::with_capacity(e - s);
+                let mut edges: Vec<u32> = Vec::new();
+                let mut buf: Vec<[u8; HASH_LEN]> = Vec::with_capacity(32);
+                for o in s..e {
+                    let o = o as u32;
+                    let off = index.offset(o) as usize;
+                    let Some((key, value, _)) = read_record(export, off) else {
+                        bail!(
+                            "Export truncado ou corrompido no offset {} (ordinal {})",
+                            off,
+                            o
+                        );
+                    };
+                    if key[..] != *index.key(o) {
+                        bail!("Índice não corresponde ao export no ordinal {}", o);
                     }
+                    buf.clear();
+                    crate::node_refs::extract_trie_refs(value, &mut buf);
+                    let before = edges.len();
+                    for c in &buf {
+                        if let Some(co) = index.lookup(c) {
+                            edges.push(co);
+                        }
+                    }
+                    counts.push((edges.len() - before) as u32);
                 }
-                counts.push((edges.len() - before) as u32);
-            }
-            Ok((counts, edges))
-        })
-        .collect::<Result<Vec<_>>>()
+                Ok((counts, edges))
+            })
+            .collect::<Result<Vec<_>>>()
     };
 
     let parts = match threads {
@@ -528,7 +584,7 @@ pub fn bfs_graph(index: &Index, graph: &Graph, roots: &[[u8; HASH_LEN]]) -> Live
 
 /// Núcleo do BFS: independe de como os ordinais foram obtidos (índice em arquivo ou em RAM).
 pub fn bfs_from_ordinals(n: usize, root_ords: &[u32], graph: &Graph) -> LiveSet {
-    let mut words = vec![0u64; (n + 63) / 64];
+    let mut words = vec![0u64; n.div_ceil(64)];
 
     let mut frontier: Vec<u32> = Vec::new();
     for &o in root_ords {
@@ -586,7 +642,11 @@ pub fn run_gc_filter_graph(
 
     let t = std::time::Instant::now();
     let index = Index::open(index_path, data)?;
-    eprintln!("   Índice: {} entradas validadas em {:.1}s", index.len(), t.elapsed().as_secs_f64());
+    eprintln!(
+        "   Índice: {} entradas validadas em {:.1}s",
+        index.len(),
+        t.elapsed().as_secs_f64()
+    );
 
     let graph = build_graph(&mmap, &index)?;
     let live = bfs_graph(&index, &graph, &roots);
@@ -612,7 +672,10 @@ pub fn compare_with_keys_file(index: &Index, live: &LiveSet, live_keys_file: &Pa
         n_file += 1;
         match index.lookup(&buf) {
             Some(o) if live.get(o as u64) => {}
-            _ => bail!("Chave do BFS antigo ausente no BFS novo: {:02x?}", &buf[..8]),
+            _ => bail!(
+                "Chave do BFS antigo ausente no BFS novo: {:02x?}",
+                &buf[..8]
+            ),
         }
     }
     let n_bits = live.count_ones();
@@ -658,7 +721,7 @@ mod tests {
     /// escreve o export ORDENADO por chave (como o RocksDB entrega)
     fn write_export(path: &Path, nodes: &[&Node]) {
         let mut sorted: Vec<&&Node> = nodes.iter().collect();
-        sorted.sort_by(|a, b| a.key.cmp(&b.key));
+        sorted.sort_by_key(|n| n.key);
         let mut f = File::create(path).unwrap();
         for n in sorted {
             let mut value = b"d1:t1:n".to_vec();
@@ -710,7 +773,14 @@ mod tests {
     fn indexed_equals_fixpoint_on_deep_chains() {
         for depth in [1u64, 2, 18, 19, 64, 300] {
             let nodes: Vec<Node> = (0..depth)
-                .map(|i| Node { key: h(i), children: if i + 1 < depth { vec![h(i + 1)] } else { vec![] } })
+                .map(|i| Node {
+                    key: h(i),
+                    children: if i + 1 < depth {
+                        vec![h(i + 1)]
+                    } else {
+                        vec![]
+                    },
+                })
                 .collect();
             let refs: Vec<&Node> = nodes.iter().collect();
             let (old, new) = both(&refs, vec![h(0)]);
@@ -721,9 +791,18 @@ mod tests {
 
     #[test]
     fn dangling_refs_garbage_and_missing_root() {
-        let a = Node { key: h(1), children: vec![h(2), h(999)] }; // 999 não existe
-        let b = Node { key: h(2), children: vec![] };
-        let g = Node { key: h(3), children: vec![h(2)] }; // lixo
+        let a = Node {
+            key: h(1),
+            children: vec![h(2), h(999)],
+        }; // 999 não existe
+        let b = Node {
+            key: h(2),
+            children: vec![],
+        };
+        let g = Node {
+            key: h(3),
+            children: vec![h(2)],
+        }; // lixo
         let (old, new) = both(&[&g, &b, &a], vec![h(1)]);
         assert_eq!(new, HashSet::from([h(1), h(2)]));
         assert_eq!(old, new);
@@ -746,16 +825,20 @@ mod tests {
         for round in 0..60u64 {
             let n = 5 + rnd() % 600;
             let base = round * 100_000;
-            let mut nodes: Vec<Node> =
-                (0..n).map(|i| Node { key: h(base + i), children: vec![] }).collect();
-            for i in 0..n as usize {
+            let mut nodes: Vec<Node> = (0..n)
+                .map(|i| Node {
+                    key: h(base + i),
+                    children: vec![],
+                })
+                .collect();
+            for node in nodes.iter_mut() {
                 for _ in 0..(rnd() % 4) {
                     let c = if rnd() % 10 == 0 {
                         h(base + 50_000 + rnd() % 50) // dangling
                     } else {
                         h(base + rnd() % n)
                     };
-                    nodes[i].children.push(c);
+                    node.children.push(c);
                 }
             }
             let refs: Vec<&Node> = nodes.iter().collect();
@@ -779,7 +862,10 @@ mod tests {
     #[test]
     fn truncated_export_is_an_error_everywhere() {
         let nodes: Vec<Node> = (0..10)
-            .map(|i| Node { key: h(i), children: if i < 9 { vec![h(i + 1)] } else { vec![] } })
+            .map(|i| Node {
+                key: h(i),
+                children: if i < 9 { vec![h(i + 1)] } else { vec![] },
+            })
             .collect();
         let refs: Vec<&Node> = nodes.iter().collect();
         let dir = tempfile::tempdir().unwrap();
@@ -790,13 +876,20 @@ mod tests {
         // índice gerado ANTES do truncamento (índice "de outra geração")
         build_index_from_export(&exp, &idx).unwrap();
         let len = std::fs::metadata(&exp).unwrap().len();
-        std::fs::OpenOptions::new().write(true).open(&exp).unwrap().set_len(len - 5).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&exp)
+            .unwrap()
+            .set_len(len - 5)
+            .unwrap();
 
         // 1) construir índice de export truncado falha
         let e = build_index_from_export(&exp, &dir.path().join("z.idx")).unwrap_err();
         assert!(e.to_string().contains("truncado"), "{e}");
         // 2) usar índice antigo com export truncado falha na abertura
-        let e = run_gc_filter_indexed(&exp, &idx, vec![h(0)], &dir.path().join("b")).err().unwrap();
+        let e = run_gc_filter_indexed(&exp, &idx, vec![h(0)], &dir.path().join("b"))
+            .err()
+            .unwrap();
         assert!(e.to_string().contains("não corresponde"), "{e}");
     }
 
@@ -813,7 +906,12 @@ mod tests {
 
     #[test]
     fn lookup_hits_every_key_and_misses_absent_ones() {
-        let nodes: Vec<Node> = (0..2000).map(|i| Node { key: h(i), children: vec![] }).collect();
+        let nodes: Vec<Node> = (0..2000)
+            .map(|i| Node {
+                key: h(i),
+                children: vec![],
+            })
+            .collect();
         let refs: Vec<&Node> = nodes.iter().collect();
         let dir = tempfile::tempdir().unwrap();
         let exp = dir.path().join("export.bin");
@@ -848,7 +946,11 @@ mod tests {
         run_gc_filter_graph(&exp, &idx, roots, &b2).unwrap();
 
         // o arquivo de bitset tem que ser byte a byte idêntico
-        assert_eq!(std::fs::read(&b1).unwrap(), std::fs::read(&b2).unwrap(), "bitsets diferentes");
+        assert_eq!(
+            std::fs::read(&b1).unwrap(),
+            std::fs::read(&b2).unwrap(),
+            "bitsets diferentes"
+        );
 
         let file = File::open(&exp).unwrap();
         let mm = unsafe { Mmap::map(&file).unwrap() };
@@ -867,7 +969,14 @@ mod tests {
     fn graph_equals_indexed_on_deep_chains_and_edge_cases() {
         for depth in [1u64, 2, 19, 300] {
             let nodes: Vec<Node> = (0..depth)
-                .map(|i| Node { key: h(i), children: if i + 1 < depth { vec![h(i + 1)] } else { vec![] } })
+                .map(|i| Node {
+                    key: h(i),
+                    children: if i + 1 < depth {
+                        vec![h(i + 1)]
+                    } else {
+                        vec![]
+                    },
+                })
                 .collect();
             let refs: Vec<&Node> = nodes.iter().collect();
             let (a, b) = indexed_vs_graph(&refs, vec![h(0)]);
@@ -875,9 +984,18 @@ mod tests {
             assert_eq!(a, b, "profundidade {depth}");
         }
         // dangling, lixo e raiz inexistente
-        let x = Node { key: h(1), children: vec![h(2), h(999)] };
-        let y = Node { key: h(2), children: vec![] };
-        let g = Node { key: h(3), children: vec![h(2)] };
+        let x = Node {
+            key: h(1),
+            children: vec![h(2), h(999)],
+        };
+        let y = Node {
+            key: h(2),
+            children: vec![],
+        };
+        let g = Node {
+            key: h(3),
+            children: vec![h(2)],
+        };
         let (a, b) = indexed_vs_graph(&[&g, &y, &x], vec![h(1)]);
         assert_eq!(b, HashSet::from([h(1), h(2)]));
         assert_eq!(a, b);
@@ -896,17 +1014,30 @@ mod tests {
             s
         };
         let n = 200_000u64;
-        let mut nodes: Vec<Node> = (0..n).map(|i| Node { key: h(i), children: vec![] }).collect();
-        for i in 0..n as usize {
+        let mut nodes: Vec<Node> = (0..n)
+            .map(|i| Node {
+                key: h(i),
+                children: vec![],
+            })
+            .collect();
+        for node in nodes.iter_mut() {
             for _ in 0..(rnd() % 4) {
-                let c = if rnd() % 10 == 0 { h(n + rnd() % 50) } else { h(rnd() % n) };
-                nodes[i].children.push(c);
+                let c = if rnd() % 10 == 0 {
+                    h(n + rnd() % 50)
+                } else {
+                    h(rnd() % n)
+                };
+                node.children.push(c);
             }
         }
         let refs: Vec<&Node> = nodes.iter().collect();
         let roots = vec![h(0), h(rnd() % n), h(rnd() % n)];
         let (a, b) = indexed_vs_graph(&refs, roots);
-        assert!(a.len() > 1000, "grafo de teste degenerado ({} vivos)", a.len());
+        assert!(
+            a.len() > 1000,
+            "grafo de teste degenerado ({} vivos)",
+            a.len()
+        );
         assert_eq!(a, b);
     }
 
@@ -920,10 +1051,15 @@ mod tests {
             s
         };
         let n = 150_000u64; // > 2 pedaços de GRAPH_CHUNK
-        let mut nodes: Vec<Node> = (0..n).map(|i| Node { key: h(i), children: vec![] }).collect();
-        for i in 0..n as usize {
+        let mut nodes: Vec<Node> = (0..n)
+            .map(|i| Node {
+                key: h(i),
+                children: vec![],
+            })
+            .collect();
+        for node in nodes.iter_mut() {
             for _ in 0..(rnd() % 4) {
-                nodes[i].children.push(h(rnd() % (n + 20)));
+                node.children.push(h(rnd() % (n + 20)));
             }
         }
         let refs: Vec<&Node> = nodes.iter().collect();

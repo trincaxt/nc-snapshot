@@ -67,7 +67,9 @@ fn make_block_digest(
 
     let value = BencodexValue::Dictionary(digest);
     let mut buf = Vec::new();
-    value.encode(&mut buf).expect("Failed to encode BlockDigest");
+    value
+        .encode(&mut buf)
+        .expect("Failed to encode BlockDigest");
     buf
 }
 
@@ -78,7 +80,7 @@ fn main() {
     // ── chain DB ────────────────────────────────────────────────────
     // Keys: I(0x49) + chainId(16) + index(8BE) → blockHash(32)
     let chain = make_db(&root.join("chain"));
-    chain.put([0x43u8], &CHAIN_ID).unwrap(); // 'C' → canonical chain ID
+    chain.put([0x43u8], CHAIN_ID).unwrap(); // 'C' → canonical chain ID
 
     let h0 = block_hash(0x00);
     let h1 = block_hash(0x01);
@@ -88,7 +90,7 @@ fn main() {
         let mut key = vec![0x49u8]; // 'I'
         key.extend_from_slice(&CHAIN_ID);
         key.extend_from_slice(&idx.to_be_bytes());
-        chain.put(&key, &hash).unwrap();
+        chain.put(&key, hash).unwrap();
     }
 
     // ── block/blockindex DB ─────────────────────────────────────────
@@ -117,9 +119,30 @@ fn main() {
     let tx2 = Some([0xeeu8; 32]);
 
     let blocks = [
-        (&h0, 0i64, "2024-01-01T00:00:00.000000Z", &state0, &prev0, tx0),
-        (&h1, 1i64, "2024-01-01T00:01:00.000000Z", &state1, &prev1, tx1),
-        (&h2, 2i64, "2024-01-01T00:02:00.000000Z", &state2, &prev2, tx2),
+        (
+            &h0,
+            0i64,
+            "2024-01-01T00:00:00.000000Z",
+            &state0,
+            &prev0,
+            tx0,
+        ),
+        (
+            &h1,
+            1i64,
+            "2024-01-01T00:01:00.000000Z",
+            &state1,
+            &prev1,
+            tx1,
+        ),
+        (
+            &h2,
+            2i64,
+            "2024-01-01T00:02:00.000000Z",
+            &state2,
+            &prev2,
+            tx2,
+        ),
     ];
 
     for &(hash, index, ts, state, prev, tx) in &blocks {

@@ -46,19 +46,19 @@ pub(crate) fn extract_child_hashes(data: &[u8], out: &mut Vec<[u8; HASH_LEN]>) {
 /// Mantido como baseline de comparação para examples/scale_example.rs; o
 /// pipeline usa o BFS indexado (gc_index::run_gc_filter_indexed).
 #[allow(dead_code)]
-fn bfs_fixpoint(
-    export_path: &Path,
-    roots: &[[u8; HASH_LEN]],
-) -> Result<FxHashSet<[u8; HASH_LEN]>> {
+fn bfs_fixpoint(export_path: &Path, roots: &[[u8; HASH_LEN]]) -> Result<FxHashSet<[u8; HASH_LEN]>> {
     eprintln!("🌳 BFS fixpoint (multi-passe, FxHashSet, low-RAM)...");
 
     let file = File::open(export_path)
-    .with_context(|| format!("Failed to open export file: {}", export_path.display()))?;
+        .with_context(|| format!("Failed to open export file: {}", export_path.display()))?;
     let file_size = file.metadata()?.len();
-    eprintln!("   File size: {:.2} GB", file_size as f64 / 1024.0 / 1024.0 / 1024.0);
+    eprintln!(
+        "   File size: {:.2} GB",
+        file_size as f64 / 1024.0 / 1024.0 / 1024.0
+    );
 
     let mmap = unsafe { Mmap::map(&file) }
-    .with_context(|| format!("Failed to mmap file: {}", export_path.display()))?;
+        .with_context(|| format!("Failed to mmap file: {}", export_path.display()))?;
     let data: &[u8] = &mmap[..];
     let data_len = data.len();
 
@@ -110,22 +110,34 @@ fn bfs_fixpoint(
                 }
             }
 
-            if scanned % 20_000_000 == 0 {
-                eprintln!("   ...scanned {}M | pending {} | visited {}",
-                          scanned / 1_000_000, pending.len(), visited.len());
+            if scanned.is_multiple_of(20_000_000) {
+                eprintln!(
+                    "   ...scanned {}M | pending {} | visited {}",
+                    scanned / 1_000_000,
+                    pending.len(),
+                    visited.len()
+                );
             }
         }
 
         pass += 1;
-        eprintln!("✓ Pass {}: found {} (pending era {}) | resta {} pending | {:.1}s | {} visited",
-                  pass, found_this_pass, pending_at_start, pending.len(),
-                  start.elapsed().as_secs_f64(), visited.len());
+        eprintln!(
+            "✓ Pass {}: found {} (pending era {}) | resta {} pending | {:.1}s | {} visited",
+            pass,
+            found_this_pass,
+            pending_at_start,
+            pending.len(),
+            start.elapsed().as_secs_f64(),
+            visited.len()
+        );
 
         // Fixpoint: se nada foi achado, o que sobrou em pending não existe no arquivo.
         if found_this_pass == 0 {
             if !pending.is_empty() {
-                eprintln!("   ℹ️ {} pending não existem no export (dangling refs), ignorando.",
-                          pending.len());
+                eprintln!(
+                    "   ℹ️ {} pending não existem no export (dangling refs), ignorando.",
+                    pending.len()
+                );
             }
             break;
         }
@@ -140,7 +152,11 @@ fn bfs_fixpoint(
         }
     }
 
-    eprintln!("✅ BFS fixpoint: {} passes, {} live nodes", pass, visited.len());
+    eprintln!(
+        "✅ BFS fixpoint: {} passes, {} live nodes",
+        pass,
+        visited.len()
+    );
     Ok(visited)
 }
 
@@ -158,10 +174,14 @@ pub fn run_gc_filter(
 
     let live_keys = bfs_fixpoint(export_path, &roots)?;
 
-    eprintln!("📤 Writing {} live keys to {}...", live_keys.len(), output_path.display());
+    eprintln!(
+        "📤 Writing {} live keys to {}...",
+        live_keys.len(),
+        output_path.display()
+    );
 
     let output_file = File::create(output_path)
-    .with_context(|| format!("Failed to create output file: {}", output_path.display()))?;
+        .with_context(|| format!("Failed to create output file: {}", output_path.display()))?;
     let mut writer = BufWriter::with_capacity(16 * 1024 * 1024, output_file);
 
     for key in &live_keys {
@@ -287,12 +307,18 @@ mod tests {
         run_gc_filter(&exp, vec![root], &out).unwrap();
         let bytes = std::fs::read(&out).unwrap();
         assert_eq!(bytes.len() % 32, 0);
-        bytes.chunks(32).map(|c| <H>::try_from(c).unwrap()).collect()
+        bytes
+            .chunks(32)
+            .map(|c| <H>::try_from(c).unwrap())
+            .collect()
     }
 
     fn chain(n: u64) -> Vec<Node> {
         (0..n)
-            .map(|i| Node { key: h(i), children: if i + 1 < n { vec![h(i + 1)] } else { vec![] } })
+            .map(|i| Node {
+                key: h(i),
+                children: if i + 1 < n { vec![h(i + 1)] } else { vec![] },
+            })
             .collect()
     }
 
@@ -321,9 +347,18 @@ mod tests {
 
     #[test]
     fn bfs_dangling_references_are_ignored_and_garbage_is_dropped() {
-        let a = Node { key: h(1), children: vec![h(2), h(999)] }; // h(999) não existe no export
-        let b = Node { key: h(2), children: vec![] };
-        let garbage = Node { key: h(3), children: vec![h(2)] }; // ninguém aponta para ele
+        let a = Node {
+            key: h(1),
+            children: vec![h(2), h(999)],
+        }; // h(999) não existe no export
+        let b = Node {
+            key: h(2),
+            children: vec![],
+        };
+        let garbage = Node {
+            key: h(3),
+            children: vec![h(2)],
+        }; // ninguém aponta para ele
         let live = run(&[&garbage, &b, &a], h(1));
         assert_eq!(live, HashSet::from([h(1), h(2)]));
     }
@@ -339,7 +374,10 @@ mod tests {
         let f = std::fs::OpenOptions::new().write(true).open(&exp).unwrap();
         f.set_len(len - 5).unwrap(); // corta o fim do último registro
         let err = run_gc_filter(&exp, vec![h(0)], &out).unwrap_err();
-        assert!(err.to_string().contains("truncado"), "erro inesperado: {err}");
+        assert!(
+            err.to_string().contains("truncado"),
+            "erro inesperado: {err}"
+        );
     }
 
     /// Propriedade: em árvores aleatórias, com ordem aleatória no arquivo, live == alcançáveis (DFS em memória).
@@ -355,15 +393,23 @@ mod tests {
         for round in 0..40u64 {
             let n = 20 + (rnd() % 400);
             // árvore "comprida": o pai de i está entre os últimos 3 índices -> profundidade grande
-            let mut nodes: Vec<Node> =
-                (0..n).map(|i| Node { key: h(round * 10_000 + i), children: vec![] }).collect();
+            let mut nodes: Vec<Node> = (0..n)
+                .map(|i| Node {
+                    key: h(round * 10_000 + i),
+                    children: vec![],
+                })
+                .collect();
             for i in 1..n {
                 let p = i.saturating_sub(1 + rnd() % 3);
                 let child = nodes[i as usize].key;
                 nodes[p as usize].children.push(child);
             }
-            let garbage: Vec<Node> =
-                (0..n / 2).map(|i| Node { key: h(round * 10_000 + 5_000 + i), children: vec![] }).collect();
+            let garbage: Vec<Node> = (0..n / 2)
+                .map(|i| Node {
+                    key: h(round * 10_000 + 5_000 + i),
+                    children: vec![],
+                })
+                .collect();
             let mut all: Vec<&Node> = nodes.iter().chain(garbage.iter()).collect();
             for i in (1..all.len()).rev() {
                 all.swap(i, (rnd() % (i as u64 + 1)) as usize); // embaralha
@@ -378,7 +424,12 @@ mod tests {
             }
             let live = run(&all, nodes[0].key);
             let missing = expected.difference(&live).count();
-            assert_eq!(missing, 0, "rodada {round}: {missing} nós vivos descartados (de {})", expected.len());
+            assert_eq!(
+                missing,
+                0,
+                "rodada {round}: {missing} nós vivos descartados (de {})",
+                expected.len()
+            );
             assert_eq!(live, expected, "rodada {round}");
         }
     }

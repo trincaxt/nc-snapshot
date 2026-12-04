@@ -15,8 +15,8 @@
 //!   { "header": { ... "stateRootHash": <32 bytes>, ... }, ... }
 
 use anyhow::Context;
-use bencodex::{BencodexValue, BencodexKey, decode_borrowed};
-use rocksdb::{DB, Options};
+use bencodex::{decode_borrowed, BencodexKey, BencodexValue};
+use rocksdb::{Options, DB};
 use std::path::{Path, PathBuf};
 
 const CANONICAL_CHAIN_KEY: u8 = b'C'; // 0x43
@@ -43,7 +43,7 @@ pub struct BlockHeaderInfo {
     pub timestamp: String,
     pub state_root_hash: [u8; 32],
     pub previous_hash: [u8; 32],
-    pub tx_hash: Option<[u8; 32]>,  // Opcional: C# só inclui se != null
+    pub tx_hash: Option<[u8; 32]>, // Opcional: C# só inclui se != null
     #[allow(dead_code)]
     pub block_hash: [u8; 32],
 }
@@ -53,7 +53,7 @@ fn open_ro(path: &Path) -> anyhow::Result<DB> {
     let mut opts = Options::default();
     opts.create_if_missing(false);
     DB::open_for_read_only(&opts, path, false)
-    .with_context(|| format!("Abrindo DB: {}", path.display()))
+        .with_context(|| format!("Abrindo DB: {}", path.display()))
 }
 
 /// Abre um RocksDB para leitura. Tenta read-only direto (ótimo para checkpoints
@@ -100,17 +100,13 @@ fn open_catchup(path: &Path) -> anyhow::Result<(DB, Option<PathBuf>)> {
 
 /// Encontra o canonical chain ID (key `C` / 0x43 → GUID 16 bytes).
 fn find_chain_id(db: &DB) -> anyhow::Result<Vec<u8>> {
-    if let Ok(Some(val)) = db.get(&[CANONICAL_CHAIN_KEY]) {
+    if let Ok(Some(val)) = db.get([CANONICAL_CHAIN_KEY]) {
         if val.len() == 16 {
             return Ok(val.to_vec());
         }
     }
 
-    let candidates: &[&[u8]] = &[
-        b"canonical_chain_id",
-        b"cid",
-        b"c",
-    ];
+    let candidates: &[&[u8]] = &[b"canonical_chain_id", b"cid", b"c"];
 
     for key in candidates {
         if let Ok(Some(val)) = db.get(key) {
@@ -120,9 +116,7 @@ fn find_chain_id(db: &DB) -> anyhow::Result<Vec<u8>> {
         }
     }
 
-    anyhow::bail!(
-        "Canonical chain ID não encontrado (key 'C'/0x43)."
-    )
+    anyhow::bail!("Canonical chain ID não encontrado (key 'C'/0x43).")
 }
 
 /// Parseia uma key de índice `I` + chainId + index.
@@ -150,7 +144,9 @@ fn find_tip(db: &DB, canonical_chain_id: &[u8]) -> anyhow::Result<(Vec<u8>, i64,
     let mut iter = db.raw_iterator();
     iter.seek_to_last();
     while iter.valid() {
-        if let Some((chain_id, idx, hash)) = parse_index_key(iter.key().unwrap(), iter.value().unwrap()) {
+        if let Some((chain_id, idx, hash)) =
+            parse_index_key(iter.key().unwrap(), iter.value().unwrap())
+        {
             return Ok((chain_id, idx, hash));
         }
         iter.prev();
@@ -160,7 +156,7 @@ fn find_tip(db: &DB, canonical_chain_id: &[u8]) -> anyhow::Result<(Vec<u8>, i64,
         "Tip block não encontrado.\n\
 Canonical chain ID: {}.\n\
 Use diagnose_db() para verificar.",
-                  hex::encode(canonical_chain_id)
+        hex::encode(canonical_chain_id)
     )
 }
 
@@ -179,10 +175,7 @@ fn prefix_upper_bound(prefix: &[u8]) -> Vec<u8> {
 }
 
 /// Retorna o tip (maior índice) para um prefixo I+chainId.
-fn tip_for_prefix(
-    db: &DB,
-    prefix: &[u8],
-) -> Option<(Vec<u8>, i64, [u8; 32])> {
+fn tip_for_prefix(db: &DB, prefix: &[u8]) -> Option<(Vec<u8>, i64, [u8; 32])> {
     let upper = prefix_upper_bound(prefix);
     let mut iter = db.raw_iterator();
     iter.seek_for_prev(&upper);
@@ -225,8 +218,12 @@ fn get_block_epoch_db_name(block_index_db: &DB, block_hash: &[u8; 32]) -> anyhow
     match block_index_db.get(&key)? {
         Some(val) => {
             // RocksDBStoreBitConverter.GetString — UTF-8 string
-            String::from_utf8(val.to_vec())
-                .with_context(|| format!("Epoch DB name não é UTF-8 válido para bloco {}", hex::encode(block_hash)))
+            String::from_utf8(val.to_vec()).with_context(|| {
+                format!(
+                    "Epoch DB name não é UTF-8 válido para bloco {}",
+                    hex::encode(block_hash)
+                )
+            })
         }
         None => anyhow::bail!(
             "Bloco {} não encontrado no blockindex DB",
@@ -236,22 +233,23 @@ fn get_block_epoch_db_name(block_index_db: &DB, block_hash: &[u8; 32]) -> anyhow
 }
 
 /// Extrai informações completas do BlockHeader (para metadata generation).
-/// 
+///
 /// Campos extraídos do header (chaves binárias):
 /// - 0x69 ('i'): index (número do bloco)
 /// - 0x74 ('t'): timestamp (string ISO 8601)
 /// - 0x73 ('s'): stateRootHash (32 bytes)
 /// - 0x70 ('p'): previousHash (32 bytes)
 /// - 0x78 ('x'): txHash (transaction root hash, 32 bytes)
-fn extract_header_info(
-    block_db: &DB,
-    block_hash: &[u8; 32],
-) -> anyhow::Result<BlockHeaderInfo> {
+fn extract_header_info(block_db: &DB, block_hash: &[u8; 32]) -> anyhow::Result<BlockHeaderInfo> {
     let mut key = vec![BLOCK_KEY_PREFIX];
     key.extend_from_slice(block_hash);
 
-    let bytes = block_db.get(&key)?
-        .with_context(|| format!("BlockDigest não encontrado para bloco {}", hex::encode(block_hash)))?;
+    let bytes = block_db.get(&key)?.with_context(|| {
+        format!(
+            "BlockDigest não encontrado para bloco {}",
+            hex::encode(block_hash)
+        )
+    })?;
 
     // Decodifica Bencodex
     let value = decode_borrowed(&bytes)
@@ -264,52 +262,70 @@ fn extract_header_info(
     };
 
     let header_key = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x48])); // 'H'
-    let header = match dict.get(&header_key)
-        .with_context(|| "Campo 0x48 (header) não encontrado no BlockDigest")? {
+    let header = match dict
+        .get(&header_key)
+        .with_context(|| "Campo 0x48 (header) não encontrado no BlockDigest")?
+    {
         BencodexValue::Dictionary(d) => d,
         _ => anyhow::bail!("Header (0x48) não é um dicionário"),
     };
 
     // Extrai cada campo do header
-    
+
     // Index: 0x69 ('i')
     let index_key = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x69]));
-    let index = match header.get(&index_key)
-        .with_context(|| "Campo 'index' (0x69) não encontrado")? {
-        BencodexValue::Number(n) => n.to_string().parse::<i64>()
+    let index = match header
+        .get(&index_key)
+        .with_context(|| "Campo 'index' (0x69) não encontrado")?
+    {
+        BencodexValue::Number(n) => n
+            .to_string()
+            .parse::<i64>()
             .context("Index não é um i64 válido")?,
         _ => anyhow::bail!("Index (0x69) não é um número"),
     };
 
     // Timestamp: 0x74 ('t')
     let timestamp_key = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x74]));
-    let timestamp = match header.get(&timestamp_key)
-        .with_context(|| "Campo 'timestamp' (0x74) não encontrado")? {
+    let timestamp = match header
+        .get(&timestamp_key)
+        .with_context(|| "Campo 'timestamp' (0x74) não encontrado")?
+    {
         BencodexValue::Text(s) => s.to_string(),
         _ => anyhow::bail!("Timestamp (0x74) não é texto"),
     };
 
     // StateRootHash: 0x73 ('s')
     let state_root_key = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x73]));
-    let state_root_bytes = match header.get(&state_root_key)
-        .with_context(|| "Campo 'stateRootHash' (0x73) não encontrado")? {
+    let state_root_bytes = match header
+        .get(&state_root_key)
+        .with_context(|| "Campo 'stateRootHash' (0x73) não encontrado")?
+    {
         BencodexValue::Binary(b) => b.as_ref(),
         _ => anyhow::bail!("StateRootHash (0x73) não é binary"),
     };
     if state_root_bytes.len() != 32 {
-        anyhow::bail!("StateRootHash tem tamanho inesperado: {}b", state_root_bytes.len());
+        anyhow::bail!(
+            "StateRootHash tem tamanho inesperado: {}b",
+            state_root_bytes.len()
+        );
     }
     let state_root_hash: [u8; 32] = state_root_bytes[..32].try_into().expect("32 bytes");
 
     // PreviousHash: 0x70 ('p')
     let prev_hash_key = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x70]));
-    let prev_hash_bytes = match header.get(&prev_hash_key)
-        .with_context(|| "Campo 'previousHash' (0x70) não encontrado")? {
+    let prev_hash_bytes = match header
+        .get(&prev_hash_key)
+        .with_context(|| "Campo 'previousHash' (0x70) não encontrado")?
+    {
         BencodexValue::Binary(b) => b.as_ref(),
         _ => anyhow::bail!("PreviousHash (0x70) não é binary"),
     };
     if prev_hash_bytes.len() != 32 {
-        anyhow::bail!("PreviousHash tem tamanho inesperado: {}b", prev_hash_bytes.len());
+        anyhow::bail!(
+            "PreviousHash tem tamanho inesperado: {}b",
+            prev_hash_bytes.len()
+        );
     }
     let previous_hash: [u8; 32] = prev_hash_bytes[..32].try_into().expect("32 bytes");
 
@@ -344,15 +360,16 @@ fn extract_header_info(
 /// Lê o StateRootHash do BlockDigest (função original, mais leve).
 /// BlockDigest é um dict Bencodex com estrutura:
 ///   { "header": { "stateRootHash": <32 bytes>, ... }, "txHashes": [...], ... }
-fn get_state_root_from_digest(
-    block_db: &DB,
-    block_hash: &[u8; 32],
-) -> anyhow::Result<[u8; 32]> {
+fn get_state_root_from_digest(block_db: &DB, block_hash: &[u8; 32]) -> anyhow::Result<[u8; 32]> {
     let mut key = vec![BLOCK_KEY_PREFIX];
     key.extend_from_slice(block_hash);
 
-    let bytes = block_db.get(&key)?
-        .with_context(|| format!("BlockDigest não encontrado para bloco {}", hex::encode(block_hash)))?;
+    let bytes = block_db.get(&key)?.with_context(|| {
+        format!(
+            "BlockDigest não encontrado para bloco {}",
+            hex::encode(block_hash)
+        )
+    })?;
 
     // Decodifica Bencodex
     let value = decode_borrowed(&bytes)
@@ -366,15 +383,19 @@ fn get_state_root_from_digest(
     };
 
     let header_key = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x48])); // 'H'
-    let header = match dict.get(&header_key)
-        .with_context(|| "Campo 0x48 (header) não encontrado no BlockDigest")? {
+    let header = match dict
+        .get(&header_key)
+        .with_context(|| "Campo 0x48 (header) não encontrado no BlockDigest")?
+    {
         BencodexValue::Dictionary(d) => d,
         _ => anyhow::bail!("Header (0x48) não é um dicionário"),
     };
 
     let state_root_key = BencodexKey::Binary(std::borrow::Cow::Borrowed(&[0x73])); // 's' = stateRootHash
-    let state_root_bytes = match header.get(&state_root_key)
-        .with_context(|| "StateRootHash (0x73) não encontrado no header")? {
+    let state_root_bytes = match header
+        .get(&state_root_key)
+        .with_context(|| "StateRootHash (0x73) não encontrado no header")?
+    {
         BencodexValue::Binary(b) => b.as_ref(),
         _ => anyhow::bail!("StateRootHash (0x73) não é binary"),
     };
@@ -406,10 +427,7 @@ pub fn read_state_root_from_checkpoint(
     let block_index_path = block_root_path.join("blockindex");
 
     if !chain_path.exists() {
-        anyhow::bail!(
-            "chain/ não encontrado em {}",
-            store_checkpoint.display()
-        );
+        anyhow::bail!("chain/ não encontrado em {}", store_checkpoint.display());
     }
     if !block_index_path.exists() {
         anyhow::bail!(
@@ -466,8 +484,10 @@ pub fn read_state_root_from_checkpoint(
         }
         _ => {
             // Se não encontrou recuando, tenta o erro original do target_index para diagnóstico
-            let block_hash = block_hash_at(&chain_db, &index_chain_id, target_index)
-                .with_context(|| format!("Falha ao buscar block hash no índice {}", target_index))?;
+            let block_hash =
+                block_hash_at(&chain_db, &index_chain_id, target_index).with_context(|| {
+                    format!("Falha ao buscar block hash no índice {}", target_index)
+                })?;
             let epoch_db_name = get_block_epoch_db_name(&block_index_db, &block_hash)?;
             (block_hash, epoch_db_name, target_index)
         }
@@ -497,15 +517,21 @@ pub fn read_state_root_from_checkpoint(
     drop(chain_db);
     drop(block_index_db);
     drop(epoch_db);
-    if let Some(t) = chain_temp { let _ = std::fs::remove_dir_all(t); }
-    if let Some(t) = bi_temp { let _ = std::fs::remove_dir_all(t); }
-    if let Some(t) = epoch_temp { let _ = std::fs::remove_dir_all(t); }
+    if let Some(t) = chain_temp {
+        let _ = std::fs::remove_dir_all(t);
+    }
+    if let Some(t) = bi_temp {
+        let _ = std::fs::remove_dir_all(t);
+    }
+    if let Some(t) = epoch_temp {
+        let _ = std::fs::remove_dir_all(t);
+    }
 
     Ok(result)
 }
 
 /// Lê as informações completas do BlockHeader do checkpoint (para metadata generation).
-/// 
+///
 /// Retorna todos os campos necessários para gerar o metadata JSON.
 pub fn read_block_header_from_checkpoint(
     store_checkpoint: &Path,
@@ -519,7 +545,10 @@ pub fn read_block_header_from_checkpoint(
         anyhow::bail!("chain/ não encontrado em {}", store_checkpoint.display());
     }
     if !block_index_path.exists() {
-        anyhow::bail!("block/blockindex não encontrado em {}", store_checkpoint.display());
+        anyhow::bail!(
+            "block/blockindex não encontrado em {}",
+            store_checkpoint.display()
+        );
     }
 
     // Usa secondary mode + catch_up para ver dados no WAL (tip recente)
@@ -567,8 +596,10 @@ pub fn read_block_header_from_checkpoint(
             (h, e)
         }
         _ => {
-            let block_hash = block_hash_at(&chain_db, &index_chain_id, target_index)
-                .with_context(|| format!("Falha ao buscar block hash no índice {}", target_index))?;
+            let block_hash =
+                block_hash_at(&chain_db, &index_chain_id, target_index).with_context(|| {
+                    format!("Falha ao buscar block hash no índice {}", target_index)
+                })?;
             let epoch_db_name = get_block_epoch_db_name(&block_index_db, &block_hash)?;
             (block_hash, epoch_db_name)
         }
@@ -592,9 +623,15 @@ pub fn read_block_header_from_checkpoint(
     drop(chain_db);
     drop(block_index_db);
     drop(epoch_db);
-    if let Some(t) = chain_temp { let _ = std::fs::remove_dir_all(t); }
-    if let Some(t) = bi_temp { let _ = std::fs::remove_dir_all(t); }
-    if let Some(t) = epoch_temp { let _ = std::fs::remove_dir_all(t); }
+    if let Some(t) = chain_temp {
+        let _ = std::fs::remove_dir_all(t);
+    }
+    if let Some(t) = bi_temp {
+        let _ = std::fs::remove_dir_all(t);
+    }
+    if let Some(t) = epoch_temp {
+        let _ = std::fs::remove_dir_all(t);
+    }
 
     Ok(result)
 }
@@ -606,7 +643,7 @@ pub fn validate_states(path: &Path) -> anyhow::Result<()> {
     opts.create_if_missing(false);
     opts.set_max_open_files(500);
     let _db = DB::open_for_read_only(&opts, path, false)
-    .with_context(|| format!("Falha ao validar states/: {}", path.display()))?;
+        .with_context(|| format!("Falha ao validar states/: {}", path.display()))?;
     // Se chegou aqui, o DB é válido
     Ok(())
 }
@@ -622,8 +659,8 @@ mod tests {
             eprintln!("Skipping test: chain/ or nextstateroothash/ not found");
             return;
         }
-        let tip = read_state_root_from_checkpoint(store, 100)
-        .expect("should read tip from live store");
+        let tip =
+            read_state_root_from_checkpoint(store, 100).expect("should read tip from live store");
         assert!(tip.block_index > 0);
         assert_ne!(tip.state_root_hash, [0u8; 32]);
         eprintln!(

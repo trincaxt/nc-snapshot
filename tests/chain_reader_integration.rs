@@ -17,7 +17,10 @@ fn test_read_tip_block_0() {
         .expect("should read tip");
 
     assert_eq!(tip.block_index, 2, "tip should be block #2");
-    assert_eq!(tip.state_root_hash[0], 0xcc, "state root should start with 0xcc");
+    assert_eq!(
+        tip.state_root_hash[0], 0xcc,
+        "state root should start with 0xcc"
+    );
     assert_eq!(tip.state_root_hash[31], 0xcc);
 }
 
@@ -61,5 +64,8 @@ fn test_read_block_header_optional_txhash_none() {
         .expect("should read block #1 header");
 
     assert_eq!(header.index, 1);
-    assert!(header.tx_hash.is_none(), "block #1 should have NO tx_hash (None)");
+    assert!(
+        header.tx_hash.is_none(),
+        "block #1 should have NO tx_hash (None)"
+    );
 }

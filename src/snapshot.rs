@@ -1,5 +1,7 @@
 use crate::errors::SnapshotError;
-use crate::types::{FingerprintDb, FileFingerprint, SnapshotConfig, SnapshotMode, SnapshotResult, BridgeResult};
+use crate::types::{
+    BridgeResult, FileFingerprint, FingerprintDb, SnapshotConfig, SnapshotMode, SnapshotResult,
+};
 use blake3::Hasher;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::fs::{self, File};
@@ -50,7 +52,11 @@ fn get_mode_excludes(mode: &SnapshotMode) -> Vec<String> {
 
 /// Implementa GetEpochLimit do C# oficial (3 branches).
 /// Determina o limite de epochs para incluir no archive partition.
-fn get_epoch_limit_from_metadata(latest_epoch: i32, current_metadata_epoch: i32, previous_metadata_epoch: i32) -> u64 {
+fn get_epoch_limit_from_metadata(
+    latest_epoch: i32,
+    current_metadata_epoch: i32,
+    previous_metadata_epoch: i32,
+) -> u64 {
     if latest_epoch == current_metadata_epoch {
         if latest_epoch == previous_metadata_epoch {
             return (previous_metadata_epoch - 1).max(0) as u64;
@@ -65,7 +71,8 @@ fn get_epoch_limit_from_metadata(latest_epoch: i32, current_metadata_epoch: i32,
 
 /// Parse epoch number from a directory name like "epoch20536".
 fn parse_epoch(name: &str) -> Option<u64> {
-    name.strip_prefix("epoch").and_then(|n| n.parse::<u64>().ok())
+    name.strip_prefix("epoch")
+        .and_then(|n| n.parse::<u64>().ok())
 }
 
 /// Collect all files from source, respecting include/exclude filters and epoch limit.
@@ -76,12 +83,11 @@ fn collect_files(
     epoch_limit: Option<u64>,
 ) -> Vec<(PathBuf, u64)> {
     let dirs_to_walk: Vec<PathBuf> = match include {
-        Some(dirs) if !dirs.is_empty() => {
-            dirs.iter()
-                .map(|d| source.join(d))
-                .filter(|p| p.exists())
-                .collect()
-        }
+        Some(dirs) if !dirs.is_empty() => dirs
+            .iter()
+            .map(|d| source.join(d))
+            .filter(|p| p.exists())
+            .collect(),
         _ => vec![source.to_path_buf()],
     };
 
@@ -96,9 +102,9 @@ fn collect_files(
             let path = entry.path();
 
             // Check exclude list against path components
-            let excluded = path.components().any(|c| {
-                exclude.iter().any(|ex| c.as_os_str() == ex.as_str())
-            });
+            let excluded = path
+                .components()
+                .any(|c| exclude.iter().any(|ex| c.as_os_str() == ex.as_str()));
             if excluded {
                 continue;
             }
@@ -178,21 +184,38 @@ fn make_fingerprint(path: &Path) -> FileFingerprint {
     FileFingerprint { size, mtime_secs }
 }
 
-/// Create a single tar.zst archive with BLAKE3 manifest.
-///
-/// Core archive-creation logic extracted for reuse.
-fn create_single_archive(
-    source: &Path,
-    output: &Path,
-    include_dirs: Option<&[String]>,
-    exclude: &[String],
+/// Inputs for [`create_single_archive`].
+#[derive(Clone, Copy)]
+struct ArchiveSpec<'a> {
+    source: &'a Path,
+    output: &'a Path,
+    include_dirs: Option<&'a [String]>,
+    exclude: &'a [String],
     epoch_limit: Option<u64>,
     level: i32,
     threads: usize,
     json: bool,
     incremental: bool,
-    mode_label: &str,
-) -> anyhow::Result<SnapshotResult> {
+    mode_label: &'a str,
+}
+
+/// Create a single tar.zst archive with BLAKE3 manifest.
+///
+/// Core archive-creation logic extracted for reuse.
+fn create_single_archive(spec: &ArchiveSpec<'_>) -> anyhow::Result<SnapshotResult> {
+    let ArchiveSpec {
+        source,
+        output,
+        include_dirs,
+        exclude,
+        epoch_limit,
+        level,
+        threads,
+        json,
+        incremental,
+        mode_label,
+    } = *spec;
+
     if !source.exists() {
         return Err(SnapshotError::SourceNotFound(source.to_path_buf()).into());
     }
@@ -290,7 +313,7 @@ fn create_single_archive(
     for (path, size) in &files {
         let relative = path.strip_prefix(source).map_err(|_| {
             SnapshotError::io(
-                std::io::Error::new(std::io::ErrorKind::Other, "strip_prefix failed"),
+                std::io::Error::other("strip_prefix failed"),
                 format!("stripping prefix from {}", path.display()),
             )
         })?;
@@ -358,9 +381,7 @@ fn create_single_archive(
         .map_err(|e| SnapshotError::io(e.error, "persisting output file"))?;
 
     let elapsed = start.elapsed();
-    let compressed_size = fs::metadata(output)
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let compressed_size = fs::metadata(output).map(|m| m.len()).unwrap_or(0);
     let throughput = archive_size as f64 / elapsed.as_secs_f64() / (1024.0 * 1024.0);
     let reduction = if archive_size > 0 {
         (1.0 - compressed_size as f64 / archive_size as f64) * 100.0
@@ -403,7 +424,10 @@ fn create_single_archive(
 
 /// Main snapshot creation function.
 /// For Partition mode, creates TWO archives (partition + state) + metadata JSON.
-pub fn create_snapshot(config: &SnapshotConfig, bridge_res: Option<BridgeResult>) -> anyhow::Result<SnapshotResult> {
+pub fn create_snapshot(
+    config: &SnapshotConfig,
+    bridge_res: Option<BridgeResult>,
+) -> anyhow::Result<SnapshotResult> {
     let source = &config.source;
 
     if !source.exists() {
@@ -442,45 +466,49 @@ pub fn create_snapshot(config: &SnapshotConfig, bridge_res: Option<BridgeResult>
         //    Se o usuário passou --epoch-limit explicitamente, RESPEITAR.
         //    Senão, usa GetEpochLimit do bridge (como o C# oficial).
         let partition_dirs: Vec<String> = PARTITION_DIRS.iter().map(|s| s.to_string()).collect();
-        let partition_epoch_limit = if config.epoch_limit.is_some() {
-            // --epoch-limit explícito do CLI tem prioridade absoluta
-            config.epoch_limit
-        } else if let Some(ref res) = bridge_res {
-            Some(get_epoch_limit_from_metadata(
-                res.latest_epoch,
-                res.current_metadata_block_epoch,
-                res.previous_metadata_block_epoch,
-            ))
-        } else {
-            None
-        };
+        // --epoch-limit explícito do CLI tem prioridade absoluta
+        let partition_epoch_limit = config.epoch_limit.or_else(|| {
+            bridge_res.as_ref().map(|res| {
+                get_epoch_limit_from_metadata(
+                    res.latest_epoch,
+                    res.current_metadata_block_epoch,
+                    res.previous_metadata_block_epoch,
+                )
+            })
+        });
         let partition_dir = output_dir.join("partition");
         fs::create_dir_all(&partition_dir)?;
         let partition_output = if let Some(ref res) = bridge_res {
             partition_dir.join(format!("{}.tar.zst", res.partition_base_filename))
         } else {
-            let fname = config.output.file_name().unwrap_or(std::ffi::OsStr::new("partition.tar.zst"));
+            let fname = config
+                .output
+                .file_name()
+                .unwrap_or(std::ffi::OsStr::new("partition.tar.zst"));
             partition_dir.join(fname)
         };
 
         if !config.json {
             eprintln!("📦 Creating partition snapshot (block + tx epochs)...");
             if let Some(limit) = partition_epoch_limit {
-                eprintln!("   Epoch limit: >= {} (epochs below this are skipped)", limit);
+                eprintln!(
+                    "   Epoch limit: >= {} (epochs below this are skipped)",
+                    limit
+                );
             }
         }
-        let _partition_result = create_single_archive(
+        let _partition_result = create_single_archive(&ArchiveSpec {
             source,
-            &partition_output,
-            Some(&partition_dirs),
-            &all_excludes, // inclui PARTITION_EXCLUDE (blockindex, txindex)
-            partition_epoch_limit,
-            config.level,
-            config.threads,
-            config.json,
-            config.incremental,
-            "partition",
-        )?;
+            output: &partition_output,
+            include_dirs: Some(&partition_dirs),
+            exclude: &all_excludes, // inclui PARTITION_EXCLUDE (blockindex, txindex)
+            epoch_limit: partition_epoch_limit,
+            level: config.level,
+            threads: config.threads,
+            json: config.json,
+            incremental: config.incremental,
+            mode_label: "partition",
+        })?;
 
         // 2. State archive: block/blockindex, tx/txindex, states, chain, etc.
         //    SEM PARTITION_EXCLUDE — precisa incluir blockindex e txindex!
@@ -492,18 +520,18 @@ pub fn create_snapshot(config: &SnapshotConfig, bridge_res: Option<BridgeResult>
         if !config.json {
             eprintln!("📦 Creating state snapshot (indexes + states)...");
         }
-        let state_result = create_single_archive(
+        let state_result = create_single_archive(&ArchiveSpec {
             source,
-            &state_output,
-            Some(&state_dirs),
-            &config.exclude, // SÓ excludes do usuário, SEM PARTITION_EXCLUDE
-            None, // state snapshot nao usa epoch_limit
-            config.level,
-            config.threads,
-            config.json,
-            config.incremental,
-            "state",
-        )?;
+            output: &state_output,
+            include_dirs: Some(&state_dirs),
+            exclude: &config.exclude, // SÓ excludes do usuário, SEM PARTITION_EXCLUDE
+            epoch_limit: None,        // state snapshot nao usa epoch_limit
+            level: config.level,
+            threads: config.threads,
+            json: config.json,
+            incremental: config.incremental,
+            mode_label: "state",
+        })?;
 
         // 3. Metadata JSON (USANDO bridge_res!)
         if let Some(res) = bridge_res {
@@ -552,18 +580,18 @@ pub fn create_snapshot(config: &SnapshotConfig, bridge_res: Option<BridgeResult>
         }
     };
 
-    let result = create_single_archive(
+    let result = create_single_archive(&ArchiveSpec {
         source,
-        &config.output,
-        mode_dirs.as_deref(),
-        &all_excludes,
-        config.epoch_limit,
-        config.level,
-        config.threads,
-        config.json,
-        config.incremental,
-        config.mode.to_string().as_str(),
-    )?;
+        output: &config.output,
+        include_dirs: mode_dirs.as_deref(),
+        exclude: &all_excludes,
+        epoch_limit: config.epoch_limit,
+        level: config.level,
+        threads: config.threads,
+        json: config.json,
+        incremental: config.incremental,
+        mode_label: config.mode.to_string().as_str(),
+    })?;
 
     // Metadata only for Partition mode (handled above)
 
@@ -666,9 +694,22 @@ mod tests {
         let files = collect_files(dir.path(), None, &exclude, Some(11));
 
         // Só epoch11 deve aparecer
-        let paths: Vec<_> = files.iter().map(|(p, _)| p.to_string_lossy().to_string()).collect();
-        assert_eq!(files.len(), 1, "esperado 1 arquivo (epoch11), got {}: {:?}", files.len(), paths);
-        assert!(paths[0].contains("epoch11"), "arquivo deve estar em epoch11, got: {}", paths[0]);
+        let paths: Vec<_> = files
+            .iter()
+            .map(|(p, _)| p.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            files.len(),
+            1,
+            "esperado 1 arquivo (epoch11), got {}: {:?}",
+            files.len(),
+            paths
+        );
+        assert!(
+            paths[0].contains("epoch11"),
+            "arquivo deve estar em epoch11, got: {}",
+            paths[0]
+        );
         assert!(!paths[0].contains("epoch10"), "epoch10 não deve aparecer");
     }
 
@@ -715,9 +756,17 @@ mod tests {
         // Exclui "chain" (simula partition mode que exclui blockindex/txindex)
         let exclude = vec!["chain".to_string()];
         let files = collect_files(dir.path(), None, &exclude, None);
-        let paths: Vec<_> = files.iter().map(|(p, _)| p.to_string_lossy().to_string()).collect();
+        let paths: Vec<_> = files
+            .iter()
+            .map(|(p, _)| p.to_string_lossy().to_string())
+            .collect();
 
-        assert_eq!(files.len(), 2, "deve incluir block/epoch10 e tx/epoch10, got: {:?}", paths);
+        assert_eq!(
+            files.len(),
+            2,
+            "deve incluir block/epoch10 e tx/epoch10, got: {:?}",
+            paths
+        );
         assert!(paths.iter().any(|p| p.contains("block/epoch10")));
         assert!(paths.iter().any(|p| p.contains("tx/epoch10")));
         assert!(!paths.iter().any(|p| p.contains("chain")));
@@ -749,10 +798,15 @@ mod tests {
         fs::write(dir.path().join("m.txt"), "m").unwrap();
 
         let files = collect_files(dir.path(), None, &[], None);
-        let names: Vec<_> = files.iter().map(|(p, _)| {
-            p.file_name().unwrap().to_string_lossy().to_string()
-        }).collect();
+        let names: Vec<_> = files
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
 
-        assert_eq!(names, vec!["a.txt", "m.txt", "z.txt"], "deve estar ordenado");
+        assert_eq!(
+            names,
+            vec!["a.txt", "m.txt", "z.txt"],
+            "deve estar ordenado"
+        );
     }
 }

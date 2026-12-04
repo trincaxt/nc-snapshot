@@ -11,15 +11,26 @@ use std::path::Path;
 use std::time::Instant;
 
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args().nth(1).expect("uso: scan_bench <pasta states/>");
+    let path = std::env::args()
+        .nth(1)
+        .expect("uso: scan_bench <pasta states/>");
     let src = RocksSource::open(Path::new(&path))?;
 
     let t = Instant::now();
     let (index, skipped) = build_key_index(&src)?;
-    eprintln!("== varredura 1 (chaves): {:.1}s | {} chaves | {} ignoradas", t.elapsed().as_secs_f64(), index.len(), skipped);
+    eprintln!(
+        "== varredura 1 (chaves): {:.1}s | {} chaves | {} ignoradas",
+        t.elapsed().as_secs_f64(),
+        index.len(),
+        skipped
+    );
 
     let t = Instant::now();
     let graph = build_graph_scan(&src, &index)?;
-    eprintln!("== varredura 2 (grafo): {:.1}s | {} arestas", t.elapsed().as_secs_f64(), graph.edge_count());
+    eprintln!(
+        "== varredura 2 (grafo): {:.1}s | {} arestas",
+        t.elapsed().as_secs_f64(),
+        graph.edge_count()
+    );
     Ok(())
 }

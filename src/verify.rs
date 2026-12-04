@@ -64,7 +64,11 @@ pub fn verify_archive(archive_path: &Path, json: bool) -> anyhow::Result<VerifyR
     }
 
     if !json {
-        eprintln!("📋 Manifest: {} entries, Archive: {} files", manifest.len(), file_count);
+        eprintln!(
+            "📋 Manifest: {} entries, Archive: {} files",
+            manifest.len(),
+            file_count
+        );
     }
 
     // Compare hashes
@@ -132,7 +136,10 @@ pub fn verify_archive(archive_path: &Path, json: bool) -> anyhow::Result<VerifyR
                 result.files_failed, result.files_ok
             );
             for m in &result.mismatches {
-                eprintln!("   FAIL: {} (expected: {}, got: {})", m.path, m.expected, m.actual);
+                eprintln!(
+                    "   FAIL: {} (expected: {}, got: {})",
+                    m.path, m.expected, m.actual
+                );
             }
         }
     }

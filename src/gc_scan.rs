@@ -52,10 +52,13 @@ const PREFIX_BUCKETS: usize = 1 << 24;
 
 // ───────────────────────────── fonte e destino ─────────────────────────────
 
+/// Callback that visits every `(key, value)` entry during a scan.
+pub type EntryVisitor<'a> = &'a mut dyn FnMut(&[u8], &[u8]) -> Result<()>;
+
 /// Fonte de entradas chave/valor, varrida sempre na MESMA ordem (ordem crescente de chave).
 pub trait EntrySource: Sync {
     /// Percorre todas as entradas. Se `f` devolver `Err`, a varredura para e o erro é devolvido.
-    fn scan(&self, f: &mut dyn FnMut(&[u8], &[u8]) -> Result<()>) -> Result<()>;
+    fn scan(&self, f: EntryVisitor<'_>) -> Result<()>;
 }
 
 /// Lote de entradas (chave de 32 B + valor) para o destino.
@@ -86,7 +89,11 @@ impl KvBatch {
     }
 
     pub fn iter(&self) -> KvIter<'_> {
-        KvIter { b: self, i: 0, pos: 0 }
+        KvIter {
+            b: self,
+            i: 0,
+            pos: 0,
+        }
     }
 }
 
@@ -155,6 +162,7 @@ impl KeyIndex {
         self.n
     }
 
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.n == 0
     }
@@ -217,18 +225,26 @@ struct Progress {
 
 impl Progress {
     fn new(what: &'static str) -> Self {
-        Progress { t: Instant::now(), what }
+        Progress {
+            t: Instant::now(),
+            what,
+        }
     }
 
     fn tick(&self, n: usize) {
-        if n > 0 && n % 10_000_000 == 0 {
+        if n > 0 && n.is_multiple_of(10_000_000) {
             self.print(n);
         }
     }
 
     fn print(&self, n: usize) {
         let s = self.t.elapsed().as_secs_f64();
-        eprintln!("   [{}] {}M entradas | {:.0}K/s", self.what, n / 1_000_000, n as f64 / s / 1e3);
+        eprintln!(
+            "   [{}] {}M entradas | {:.0}K/s",
+            self.what,
+            n / 1_000_000,
+            n as f64 / s / 1e3
+        );
     }
 }
 
@@ -293,7 +309,11 @@ pub fn build_key_index(src: &dyn EntrySource) -> Result<(KeyIndex, u64)> {
         n,
         index.ram_bytes() as f64 / 1e9,
         t.elapsed().as_secs_f64(),
-        if skipped > 0 { format!(" | {} chaves != 32 B ignoradas", skipped) } else { String::new() }
+        if skipped > 0 {
+            format!(" | {} chaves != 32 B ignoradas", skipped)
+        } else {
+            String::new()
+        }
     );
     Ok((index, skipped))
 }
@@ -309,7 +329,12 @@ struct Window {
 
 impl Window {
     fn new(first: usize) -> Self {
-        Window { first, keys: Vec::new(), data: Vec::new(), ends: Vec::new() }
+        Window {
+            first,
+            keys: Vec::new(),
+            data: Vec::new(),
+            ends: Vec::new(),
+        }
     }
 }
 
@@ -335,18 +360,21 @@ pub fn build_graph_scan(src: &dyn EntrySource, index: &KeyIndex) -> Result<Graph
                 if k.len() != HASH_LEN {
                     return Ok(());
                 }
-                win.keys.push(<[u8; HASH_LEN]>::try_from(k).expect("32 bytes"));
+                win.keys
+                    .push(<[u8; HASH_LEN]>::try_from(k).expect("32 bytes"));
                 win.data.extend_from_slice(v);
                 win.ends.push(win.data.len());
                 if win.keys.len() >= WIN_ENTRIES || win.data.len() >= WIN_BYTES {
                     let next = win.first + win.keys.len();
                     let full = std::mem::replace(&mut win, Window::new(next));
-                    tx.send(full).map_err(|_| anyhow!("consumidor encerrou antes do fim da varredura"))?;
+                    tx.send(full)
+                        .map_err(|_| anyhow!("consumidor encerrou antes do fim da varredura"))?;
                 }
                 Ok(())
             })?;
             if !win.keys.is_empty() {
-                tx.send(win).map_err(|_| anyhow!("consumidor encerrou antes do fim da varredura"))?;
+                tx.send(win)
+                    .map_err(|_| anyhow!("consumidor encerrou antes do fim da varredura"))?;
             }
             Ok(())
         });
@@ -354,11 +382,17 @@ pub fn build_graph_scan(src: &dyn EntrySource, index: &KeyIndex) -> Result<Graph
         let consumed: Result<()> = (|| {
             for win in rx.iter() {
                 if win.first != seen {
-                    bail!("Janela fora de ordem (esperava ordinal {}, veio {})", seen, win.first);
+                    bail!(
+                        "Janela fora de ordem (esperava ordinal {}, veio {})",
+                        seen,
+                        win.first
+                    );
                 }
                 let m = win.keys.len();
-                let subs: Vec<(usize, usize)> =
-                    (0..m).step_by(SUB_ENTRIES).map(|a| (a, (a + SUB_ENTRIES).min(m))).collect();
+                let subs: Vec<(usize, usize)> = (0..m)
+                    .step_by(SUB_ENTRIES)
+                    .map(|a| (a, (a + SUB_ENTRIES).min(m)))
+                    .collect();
                 let parts: Vec<(Vec<u32>, Vec<u32>)> = subs
                     .par_iter()
                     .map(|&(a, b)| -> Result<(Vec<u32>, Vec<u32>)> {
@@ -422,14 +456,20 @@ pub fn build_graph_scan(src: &dyn EntrySource, index: &KeyIndex) -> Result<Graph
         })();
         // se o consumidor falhou, soltar o receptor destrava o leitor (send passa a dar Err)
         drop(rx);
-        let read_res = reader.join().map_err(|_| anyhow!("thread leitora entrou em pânico"))?;
+        let read_res = reader
+            .join()
+            .map_err(|_| anyhow!("thread leitora entrou em pânico"))?;
         consumed?;
         read_res
     });
     outcome?;
 
     if seen != n {
-        bail!("A varredura 2 viu {} entradas e a varredura 1 viu {}: o DB mudou entre as varreduras?", seen, n);
+        bail!(
+            "A varredura 2 viu {} entradas e a varredura 1 viu {}: o DB mudou entre as varreduras?",
+            seen,
+            n
+        );
     }
     eprintln!(
         "   Grafo: {} nós, {} arestas | {:.2} GB em RAM | {:.1}s",
@@ -498,16 +538,26 @@ pub fn prune_scan(
             Ok(())
         })();
         drop(rx);
-        let read_res = reader.join().map_err(|_| anyhow!("thread leitora entrou em pânico"))?;
+        let read_res = reader
+            .join()
+            .map_err(|_| anyhow!("thread leitora entrou em pânico"))?;
         consumed?;
         read_res
     });
     outcome?;
 
     if written != live.count_ones() {
-        bail!("Copiou {} entradas, mas o BFS marcou {} vivas", written, live.count_ones());
+        bail!(
+            "Copiou {} entradas, mas o BFS marcou {} vivas",
+            written,
+            live.count_ones()
+        );
     }
-    eprintln!("   Poda: {} entradas copiadas | {:.1}s", written, t.elapsed().as_secs_f64());
+    eprintln!(
+        "   Poda: {} entradas copiadas | {:.1}s",
+        written,
+        t.elapsed().as_secs_f64()
+    );
     Ok(written)
 }
 
@@ -564,7 +614,12 @@ pub fn run_scan_gc(
 
     let live = live_set.count_ones();
     let total = index.len();
-    eprintln!("✅ {} nós vivos de {} ({} mortos)", live, total, total as u64 - live);
+    eprintln!(
+        "✅ {} nós vivos de {} ({} mortos)",
+        live,
+        total,
+        total as u64 - live
+    );
 
     let t = Instant::now();
     prune_scan(src, &index, &live_set, sink)?;
@@ -633,7 +688,10 @@ mod tests {
 
     /// entradas ordenadas por chave, como o RocksDB entrega
     fn sorted_entries(nodes: &[Node]) -> Vec<(Vec<u8>, Vec<u8>)> {
-        let mut e: Vec<(Vec<u8>, Vec<u8>)> = nodes.iter().map(|n| (n.key.to_vec(), value_of(n))).collect();
+        let mut e: Vec<(Vec<u8>, Vec<u8>)> = nodes
+            .iter()
+            .map(|n| (n.key.to_vec(), value_of(n)))
+            .collect();
         e.sort();
         e
     }
@@ -663,7 +721,10 @@ mod tests {
                     assert!(l.as_slice() < k, "chaves fora de ordem dentro do lote");
                 }
                 last = Some(k.to_vec());
-                assert!(self.map.insert(k.to_vec(), v.to_vec()).is_none(), "chave escrita duas vezes");
+                assert!(
+                    self.map.insert(k.to_vec(), v.to_vec()).is_none(),
+                    "chave escrita duas vezes"
+                );
             }
             Ok(())
         }
@@ -697,7 +758,12 @@ mod tests {
     }
 
     fn chain(n: u64) -> Vec<Node> {
-        (0..n).map(|i| Node { key: h(i), children: if i + 1 < n { vec![h(i + 1)] } else { vec![] } }).collect()
+        (0..n)
+            .map(|i| Node {
+                key: h(i),
+                children: if i + 1 < n { vec![h(i + 1)] } else { vec![] },
+            })
+            .collect()
     }
 
     #[test]
@@ -713,9 +779,18 @@ mod tests {
 
     #[test]
     fn garbage_dangling_refs_and_odd_keys() {
-        let a = Node { key: h(1), children: vec![h(2), h(999)] }; // h(999) não existe
-        let b = Node { key: h(2), children: vec![] };
-        let g = Node { key: h(3), children: vec![h(2)] }; // ninguém aponta para ele
+        let a = Node {
+            key: h(1),
+            children: vec![h(2), h(999)],
+        }; // h(999) não existe
+        let b = Node {
+            key: h(2),
+            children: vec![],
+        };
+        let g = Node {
+            key: h(3),
+            children: vec![h(2)],
+        }; // ninguém aponta para ele
         let nodes = vec![g, b, a];
         let mut entries = sorted_entries(&nodes);
         entries.push((b"curta".to_vec(), b"x".to_vec())); // chave != 32 B: ignorada
@@ -726,10 +801,20 @@ mod tests {
         assert_eq!(st.skipped_keys, 1);
         assert_eq!(st.total, 3);
         assert_eq!(st.live, 2);
-        let kept: HashSet<H> = sink.map.keys().map(|k| <H>::try_from(k.as_slice()).unwrap()).collect();
+        let kept: HashSet<H> = sink
+            .map
+            .keys()
+            .map(|k| <H>::try_from(k.as_slice()).unwrap())
+            .collect();
         assert_eq!(kept, HashSet::from([h(1), h(2)]));
         // os valores chegam intactos
-        assert_eq!(sink.map[&h(1).to_vec()], value_of(&Node { key: h(1), children: vec![h(2), h(999)] }));
+        assert_eq!(
+            sink.map[&h(1).to_vec()],
+            value_of(&Node {
+                key: h(1),
+                children: vec![h(2), h(999)]
+            })
+        );
     }
 
     #[test]
@@ -737,7 +822,9 @@ mod tests {
         let nodes = chain(10);
         let src = VecSource(sorted_entries(&nodes));
         let mut sink = MemSink::default();
-        let err = run_scan_gc(&src, &[h(12345)], &mut sink).err().expect("deveria falhar");
+        let err = run_scan_gc(&src, &[h(12345)], &mut sink)
+            .err()
+            .expect("deveria falhar");
         assert!(err.to_string().contains("Nenhuma raiz"), "{err}");
         assert!(sink.map.is_empty(), "nada pode ser escrito sem raiz");
     }
@@ -754,11 +841,20 @@ mod tests {
             s
         };
         let n = 200_000u64;
-        let mut nodes: Vec<Node> = (0..n).map(|i| Node { key: h(i), children: vec![] }).collect();
-        for i in 0..n as usize {
+        let mut nodes: Vec<Node> = (0..n)
+            .map(|i| Node {
+                key: h(i),
+                children: vec![],
+            })
+            .collect();
+        for node in nodes.iter_mut() {
             for _ in 0..(rnd() % 4) {
-                let c = if rnd() % 10 == 0 { h(n + rnd() % 50) } else { h(rnd() % n) };
-                nodes[i].children.push(c);
+                let c = if rnd() % 10 == 0 {
+                    h(n + rnd() % 50)
+                } else {
+                    h(rnd() % n)
+                };
+                node.children.push(c);
             }
         }
         let roots = vec![h(0), h(rnd() % n), h(rnd() % n)];
@@ -766,7 +862,11 @@ mod tests {
 
         let expected = reference_reachable(&nodes, &roots);
         assert!(expected.len() > 1_000, "grafo de teste degenerado");
-        let kept: HashSet<H> = sink.map.keys().map(|k| <H>::try_from(k.as_slice()).unwrap()).collect();
+        let kept: HashSet<H> = sink
+            .map
+            .keys()
+            .map(|k| <H>::try_from(k.as_slice()).unwrap())
+            .collect();
         assert_eq!(kept, expected);
         assert_eq!(st.live as usize, expected.len());
 
@@ -789,7 +889,11 @@ mod tests {
         let old = LiveSet::load(&bits).unwrap();
         assert_eq!(old.len(), st.live_set.len());
         for o in 0..old.len() {
-            assert_eq!(old.get(o), st.live_set.get(o), "bit {o} difere do pipeline antigo");
+            assert_eq!(
+                old.get(o),
+                st.live_set.get(o),
+                "bit {o} difere do pipeline antigo"
+            );
         }
     }
 
@@ -830,8 +934,13 @@ mod tests {
                 change_at: 150_000,
             };
             let mut sink = MemSink::default();
-            let err = run_scan_gc(&src, &[h(0)], &mut sink).err().unwrap_or_else(|| panic!("{label}: deveria falhar"));
-            assert!(err.to_string().contains("divergiu") || err.to_string().contains("mudou"), "{label}: {err}");
+            let err = run_scan_gc(&src, &[h(0)], &mut sink)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: deveria falhar"));
+            assert!(
+                err.to_string().contains("divergiu") || err.to_string().contains("mudou"),
+                "{label}: {err}"
+            );
         }
     }
 
@@ -851,7 +960,9 @@ mod tests {
     fn sink_error_propagates_without_deadlock() {
         let nodes = chain(300_000);
         let src = VecSource(sorted_entries(&nodes));
-        let err = run_scan_gc(&src, &[h(0)], &mut FailingSink).err().expect("deveria falhar");
+        let err = run_scan_gc(&src, &[h(0)], &mut FailingSink)
+            .err()
+            .expect("deveria falhar");
         assert!(err.to_string().contains("disco cheio"), "{err}");
     }
 

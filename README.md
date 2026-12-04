@@ -7,6 +7,35 @@ A high-performance snapshot engine for the **Nine Chronicles** blockchain. `nc-s
 
 ---
 
+## 📊 Benchmark — Real Production Run (Odin Mainnet)
+
+Measured on a live Odin validator node while it kept producing blocks: no downtime, no database copy, no scratch export file.
+
+| Test environment | |
+| :--- | :--- |
+| **CPU** | AMD Ryzen 7 5700G (8c/16t) |
+| **RAM** | 32 GB |
+| **Disk** | Kingston NVMe Gen4 (source) · RAID0 NVMe (archive target) |
+| **State store** | 342,424,550 trie nodes · 1,120,795,084 edges · 72.69 GiB |
+| **Chain** | Odin, tip block #20409105, `--epoch-limit 20772` |
+| **Command** | `nc-snapshot create --live --prune --scan-gc --mode partition --epoch-limit 20772` |
+
+| Phase | NineChronicles.Snapshot (C#/.NET, forked) | nc-snapshot (Rust, `--scan-gc`) | Speedup |
+| :--- | ---: | ---: | ---: |
+| Scan 1 — keys → compact KeyIndex | 77.6 min | **223.6 s** · 1.53M keys/s · 4.18 GB RAM | **20.8×** |
+| Scan 2 — values → CSR graph | 195.2 min\* | **265.1 s** · 1.12B edges · 7.22 GB RAM | **44.2×** |
+| BFS — 33 trie levels | \*included in Scan 2 | **7.4 s** · 46.2M nodes/s | — |
+| Scan 3 — prune & bulk write | 67.9 min | **256.8 s** · 68.9M live nodes | **15.9×** |
+| **State GC total** | **340.7 min (5.7 h)** | **12.6 min** | **27×** |
+| Scratch disk I/O | ~100 GB | **0 GB** | eliminated |
+| **Full run (GC + archives)** | **392.4 min (~6h 32m)** | **22.4 min** | **17.5×** |
+
+**Result:** 342.4M → 68.9M nodes — **273.5M dead trie nodes (79.9%) removed** without stopping consensus. The same run also produced a partition archive in 30.1 s (2.13 → 1.19 GiB) and a state archive in 9.3 min (72.69 → 60.24 GiB).
+
+> **Fair-comparison note:** the C# baseline ran on a Ryzen 5 2400G over a 226.9M-node store; the Rust run on a Ryzen 7 5700G over 342.4M nodes (more garbage, more work). Both converge to the same reachable live set — C# kept 66.24M nodes, Rust 68.91M (the chain progressed between runs). This is the same live workflow on commodity hardware, not a controlled same-machine benchmark. Raw logs: [run 1](docs/production-run.md) · [run 2](docs/production-run2.md).
+
+---
+
 ## 🚀 Highlights
 
 - **Live snapshots** without stopping the node
@@ -29,20 +58,18 @@ Long-running Nine Chronicles nodes accumulate millions of unreachable trie nodes
 
 ---
 
-## 📊 The Evolution: From 6 Hours (C#) to 6 Minutes (Rust 3-Scan)
+## 🧬 Architecture Evolution
 
-The GC concept was first validated on a forked `NineChronicles.Snapshot` in C#, then rewritten in Rust across three iterative architectural generations:
+The GC concept was first validated on a forked `NineChronicles.Snapshot` in C#, then rewritten in Rust across three architectural generations:
 
-| Stage | Official C# (forked) | Rust v1 (Fixpoint) | Rust v2 (CSR + Export) | Rust v3 (`--scan-gc`) | Speedup (v3 vs C#) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Scratch Disk I/O | ~100 GB | ~85 GB | ~70 GB | **0 GB (None!)** | **Eliminated** |
-| Scan / Export | 77.6 min | 10.3 min | 7.1 min | **1.8 min** (107.9s) | **~43×** |
-| Graph / BFS | 195.2 min | ~26 min | 1.6 min | **2.1 min** (Scan 2 + BFS) | **~90×** |
-| In-Memory BFS only | N/A | N/A | < 1 min | **3.5 seconds** | **~3,300×** |
-| Prune / Write | 67.9 min | ~10 min | 8.8 min | **2.1 min** (130.4s) | **~32×** |
-| **GC Total** | **340.7 min (~5.7h)** | **~46 min** | **~17.5 min** | **6.1 min** | **🔥 ~55× faster** |
+| Generation | Architecture | Scratch disk | State GC total |
+| :--- | :--- | ---: | ---: |
+| C# fork | Export → BFS → Prune → C# validation | ~100 GB | 340.7 min |
+| Rust v1 | Fixpoint BFS, no key→offset index | ~85 GB | ~46 min |
+| Rust v2 | CSR graph + on-disk export file | ~70 GB | ~17.5 min |
+| Rust v3 | Direct 3-scan on RocksDB (`--scan-gc`) | **0 GB** | **12.6 min** |
 
-> **Correctness equivalence:** All pipelines produce the exact same reachable live-node set down to the exact bit. Rust v3 (`--scan-gc`) operates directly against the RocksDB iterator with zero intermediate scratch files, turning a 6-hour maintenance nightmare into a 6-minute background job.
+> **Correctness equivalence:** every generation produces the same reachable live-node set, bit for bit. v3 reads the RocksDB iterator directly, so the 100 GB scratch export disappears entirely.
 
 ---
 
@@ -79,6 +106,40 @@ Binary:
 ```text
 ./target/release/nc-snapshot
 ```
+
+### Prebuilt Linux binaries
+
+No Rust toolchain needed on the node. Download the archive for your architecture
+from [Releases](https://github.com/trincaxt/nc-snapshot/releases), verify it, and
+extract:
+
+```bash
+curl -LO https://github.com/trincaxt/nc-snapshot/releases/latest/download/nc-snapshot-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/trincaxt/nc-snapshot/releases/latest/download/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+tar -xzf nc-snapshot-x86_64-unknown-linux-gnu.tar.gz
+./nc-snapshot-x86_64-unknown-linux-gnu --version
+```
+
+The release binaries are dynamically linked against glibc (Ubuntu 22.04+).
+
+## ⚠️ Before You Prune
+
+`--prune` deletes every state-trie node that is not reachable from the tip.
+Treat it like a database migration:
+
+1. **Stop `NineChronicles.Headless`** before an offline prune. To keep the node
+   online, use `--live` — the tool then works on a RocksDB secondary checkpoint
+   and never writes to the live store.
+2. **Back up `states/`** (or the whole `9c-blockchain/`) to another disk before
+   the first run.
+3. **Keep outputs outside the blockchain directory.** `--output`,
+   `--output-dir`, `--checkpoint-dir`, and `--export-dir` are rejected if they
+   resolve inside `-s`, including through `..` or symlinks.
+4. **Verify before restoring:** `nc-snapshot verify <archive>` and keep the
+   `.blake3` manifest.
+
+See [SECURITY.md](./SECURITY.md) for the full operational policy.
 
 ## 🛠️ Usage
 
@@ -123,7 +184,7 @@ tar -I zstd -xf ~/snapshots/state/state_latest.tar.zst -C ~/9c-blockchain/
 
 | Flag | Meaning |
 | :--- | :--- |
-| `--scan-gc` | **Direct 3-scan GC on RocksDB** — zero scratch files, runs in ~6 min (~10 GB RAM) |
+| `--scan-gc` | **Direct 3-scan GC on RocksDB** — zero scratch files, ~6–13 min depending on store size (~10 GB RAM) |
 | `--live` | Snapshot without stopping the node (uses secondary checkpoints) |
 | `--prune` | Run State Trie GC before archiving (removes historical unreferenced state) |
 | `--export-dir <DIR>` | Custom disk directory for temporary GC scratch files (when running without `--scan-gc`) |
@@ -146,11 +207,11 @@ Operates directly against the RocksDB secondary checkpoint without generating an
 ```
 Live RocksDB Checkpoint (Source)
       │
-      ├──► Scan 1: Sequential Keys (1.4M keys/s)  ──► KeyIndex in RAM (32 B/key)
+      ├──► Scan 1: Sequential Keys (1.5M keys/s)  ──► KeyIndex in RAM (12 B/key)
       │
       ├──► Scan 2: Parallel Values (Rayon)        ──► CSR Graph in RAM (4 B/edge)
       │                                                     │
-      │                                              In-Memory BFS (3.5s)
+      │                                              In-Memory BFS (7.4s)
       │                                                     │
       │                                                     ▼
       └──► Scan 3: Filtered Bulk Write ◄──────────── LiveSet (1 bit/node)
@@ -164,42 +225,11 @@ For memory-constrained environments (<8 GB RAM), streams keys/values into `state
 
 ---
 
-## ⚡ Performance
+## ⚡ Additional Run
 
-### 🏆 Benchmark 1: 342.4 Million Nodes & 1.12 Billion Edges in 12.6 Minutes (80% Pruned)
+**152.4M-node store, 55.0% pruned:** 6.1 min total — Scan 1 107.9 s (1.41M keys/s), Scan 2 126.9 s (393M edges), in-memory BFS **3.5 s**, Scan 3 130.4 s. Same `--scan-gc` pipeline, ~10 GB RAM.
 
-Executed live on a production validator node on the Nine Chronicles Odin network with the **Compact 12-Byte KeyIndex**:
-
-**Hardware:** AMD Ryzen 7 5700G (8c/16t) · 32 GB RAM · Kingston NVMe Gen4 · Live node running  
-**Run Date:** November 2026  
-**Mode:** `--live --prune --scan-gc --mode partition --epoch-limit 20772`
-
-| Pipeline Phase | Throughput | Time | Impact |
-| :--- | :---: | :---: | :--- |
-| **Live Secondary Checkpoint** | Memtable catchup + hardlinks | **1.4s** | Zero consensus downtime |
-| **Scan 1: Compact KeyIndex** | **1,531,000 keys/sec** | **223.6s** (~3.7 min) | **4.18 GB RAM** (saved ~7 GB!) |
-| **Scan 2: CSR Graph Construction** | **1,120,795,084 edges mapped** | **265.1s** (~4.4 min) | 7.22 GB RAM for 1.12B edges |
-| **In-Memory BFS (33 Levels)** | **46,200,000 nodes/sec** | **🔥 7.4s** | 68.9M live nodes identified |
-| **Scan 3: Prune & Bulk Load** | 68,909,780 live nodes written | **256.8s** (~4.2 min) | Bulk load, auto-compaction off |
-| **Phase 4: RocksDB Validation** | Checkpoint integrity check | **0.0s** | Instant verification |
-| **Total State GC Wall Time** | **342.4M → 68.9M nodes** | **⏱️ 12.6 min** | **🔥 79.9% (273.5M dead nodes deleted)** |
-| **Partition Snapshot (`.tar.zst`)** | 278 files (2.13 GiB → 1.19 GiB) | **30.1s** (72 MB/s) | Blake3 manifest verified |
-| **State Snapshot (`.tar.zst`)** | 1,094 files (72.69 GiB → 60.24 GiB) | **9.2 min** (134 MB/s) | Tip block #20409105 |
-
----
-
-### 🥈 Benchmark 2: 152.4 Million Nodes in 6.1 Minutes (55% Pruned)
-
-| Metric | Value |
-| :--- | :--- |
-| **Total Nodes Scanned** | 152,443,110 trie nodes |
-| **Live Nodes Kept** | 68,626,304 nodes |
-| **Garbage Deleted** | 83,816,806 nodes (55.0% pruned) |
-| **Scan 1 (Keys)** | 107.9s (1.41M keys/sec) |
-| **Scan 2 (CSR Graph)** | 126.9s (393M edges) |
-| **In-Memory BFS (33 Levels)** | **3.5 seconds** |
-| **Scan 3 (Prune)** | 130.4s |
-| **Total GC Time** | **6.1 minutes** |
+The 342.4M-node production run is summarized in the benchmark at the top of this README.
 
 ---
 
@@ -255,15 +285,17 @@ This converges to the full live set in a bounded number of passes using only seq
 
 ## 🛡️ Safety
 
-`nc-snapshot` never modifies the live blockchain database. All processing runs against RocksDB checkpoints created outside `9c-blockchain/`.
+- **`--live` never writes to the live store.** All processing runs against RocksDB secondary checkpoints created outside `9c-blockchain/`.
+- **Offline `--prune` rewrites `states/` in place.** The new store is validated first, then swapped (`states_gc` → `states`) with automatic rollback; the original is removed only after a successful swap. Stop the node and back up before running it.
+- **Output paths are guarded.** `--output`, `--output-dir`, `--checkpoint-dir`, and `--export-dir` are rejected if they resolve inside the source directory, including through `..` or symlinks.
 
-Every generated snapshot is:
+Release snapshots are validated by:
 
-1. Validated using native Rust RocksDB open
-2. Restored into a clean test node
-3. Synchronized against the live Odin network
+1. Opening the pruned store with native Rust RocksDB
+2. Restoring it into a clean test node
+3. Syncing against the live Odin network
 
-Only then is the snapshot considered valid.
+Only then is a snapshot published.
 
 ---
 
@@ -271,11 +303,11 @@ Only then is the snapshot considered valid.
 
 See **[TESTING.md](./TESTING.md)** for the full test strategy.
 
-- **99 unit + integration tests**, zero external dependencies
+- **86 passing tests** (82 unit + 5 integration, 1 ignored), zero external dependencies
 - Tests cover parsers, Bencodex decoding, epoch filtering, metadata, live-keys
 - The chain reader is tested against a synthetic RocksDB fixture (3 blocks)
 - No test ever touches `~/9c-blockchain`
-- `cargo test` completes in under a second
+- `cargo test` completes in ~2 s
 
 ---
 

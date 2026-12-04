@@ -3,11 +3,11 @@
 //! Lê o header do bloco tip de um checkpoint RocksDB e gera o JSON de metadata
 //! byte-idêntico ao que o bridge C# original produzia.
 
-use anyhow::Context;
-use std::path::Path;
-use std::fs;
 use crate::chain_reader;
 use crate::types::BridgeResult;
+use anyhow::Context;
+use std::fs;
+use std::path::Path;
 
 /// 24 horas em segundos — usado pra calcular epoch do timestamp do bloco
 const EPOCH_UNIT_SECONDS: i64 = 86400;
@@ -21,7 +21,8 @@ pub fn generate_metadata_rust(
     _json_output: bool,
 ) -> anyhow::Result<(String, String, i32)> {
     // 1. Lê informações completas do header
-    let header = chain_reader::read_block_header_from_checkpoint(checkpoint_base, block_before as u64)?;
+    let header =
+        chain_reader::read_block_header_from_checkpoint(checkpoint_base, block_before as u64)?;
 
     // 2. Calcula latest epoch (do timestamp do bloco)
     let timestamp_parsed = chrono::DateTime::parse_from_rfc3339(&header.timestamp)
@@ -35,18 +36,20 @@ pub fn generate_metadata_rust(
     let previous_metadata_block_epoch = get_metadata_epoch(&metadata_dir, "PreviousBlockEpoch");
 
     // 4. Calcula previous epochs
-    let (previous_block_epoch, previous_tx_epoch) = if current_metadata_block_epoch == latest_epoch {
+    let (previous_block_epoch, previous_tx_epoch) = if current_metadata_block_epoch == latest_epoch
+    {
         (previous_metadata_block_epoch, previous_metadata_block_epoch)
     } else {
         (current_metadata_block_epoch, current_metadata_tx_epoch)
     };
 
     // 5. Calcula block/tx epochs
-    let (block_epoch, tx_epoch) = if current_metadata_block_epoch == 0 && current_metadata_tx_epoch == 0 {
-        (latest_epoch - 1, latest_epoch - 1)
-    } else {
-        (latest_epoch, latest_epoch)
-    };
+    let (block_epoch, tx_epoch) =
+        if current_metadata_block_epoch == 0 && current_metadata_tx_epoch == 0 {
+            (latest_epoch - 1, latest_epoch - 1)
+        } else {
+            (latest_epoch, latest_epoch)
+        };
 
     // 6. Monta o metadata
     let metadata = crate::types::BlockMetadata {
@@ -54,7 +57,7 @@ pub fn generate_metadata_rust(
         timestamp: header.timestamp.clone(),
         state_root_hash: hex::encode(header.state_root_hash),
         previous_hash: hex::encode(header.previous_hash),
-        tx_hash: header.tx_hash.map(|h| hex::encode(h)),
+        tx_hash: header.tx_hash.map(hex::encode),
         apv: apv.to_string(),
         block_epoch,
         tx_epoch,
@@ -63,8 +66,7 @@ pub fn generate_metadata_rust(
     };
 
     // 7. Serializa para JSON (sem formatação, igual ao C#)
-    let metadata_json = serde_json::to_string(&metadata)
-        .context("Failed to serialize metadata")?;
+    let metadata_json = serde_json::to_string(&metadata).context("Failed to serialize metadata")?;
 
     // 8. Nome do arquivo partition
     let partition_filename = get_partition_base_filename(
@@ -92,8 +94,10 @@ pub fn fetch_metadata_hybrid(
     let (metadata_json, partition_filename, latest_epoch) =
         generate_metadata_rust(source, apv, block_before, output_dir, json_output)?;
 
-    let current_metadata_block_epoch = get_metadata_epoch(&output_dir.join("metadata"), "BlockEpoch");
-    let previous_metadata_block_epoch = get_metadata_epoch(&output_dir.join("metadata"), "PreviousBlockEpoch");
+    let current_metadata_block_epoch =
+        get_metadata_epoch(&output_dir.join("metadata"), "BlockEpoch");
+    let previous_metadata_block_epoch =
+        get_metadata_epoch(&output_dir.join("metadata"), "PreviousBlockEpoch");
 
     Ok(BridgeResult {
         success: true,
@@ -216,6 +220,9 @@ mod tests {
     #[test]
     fn test_get_metadata_epoch_empty_dir() {
         let dir = TempDir::new().unwrap();
-        assert_eq!(get_metadata_epoch(&dir.path().join("nonexistent"), "BlockEpoch"), 0);
+        assert_eq!(
+            get_metadata_epoch(&dir.path().join("nonexistent"), "BlockEpoch"),
+            0
+        );
     }
 }

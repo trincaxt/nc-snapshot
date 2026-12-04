@@ -10,6 +10,7 @@ pub mod io_util;
 pub mod metadata;
 pub mod node_detect;
 pub mod node_refs;
+pub mod paths;
 pub mod pipeline;
 pub mod pruner;
 pub mod snapshot;
